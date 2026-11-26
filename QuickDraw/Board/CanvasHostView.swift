@@ -126,6 +126,8 @@ final class CanvasHostView: UIView, PKCanvasViewDelegate {
     var floatingControlRectInWindow: CGRect = .zero
     var onNearFloatingControl: ((Bool) -> Void)?
     private var nearFloatingControl = false
+    /// Reports what shape cleanup just did ("arrow", "player O", …), for first-run tips.
+    var onCleanedUp: (([String]) -> Void)?
     /// Reports whether this device has a hinge (an iPhone Duo), as soon as UIKit knows.
     var onHingeChanged: ((Bool) -> Void)?
     /// Reports the drawing in the current theme's palette, and whether the coach changed it (a stroke, erase,
@@ -666,13 +668,16 @@ final class CanvasHostView: UIView, PKCanvasViewDelegate {
         cleanup.unitsPerPoint = 1 / max(layout.fit, 0.01)
         var working = PKDrawing(strokes: Array(current.strokes[..<processedCount]))
         var changed = false
+        var what: [String] = []
         for stroke in current.strokes[processedCount...] {
             working.strokes.append(stroke)
-            if case .replace(let d, _) = cleanup.strokeAdded(to: working) {
+            if case .replace(let d, let name) = cleanup.strokeAdded(to: working) {
                 working = d
                 changed = true
+                what.append(name)
             }
         }
+        if !what.isEmpty { onCleanedUp?(what) }
         processedCount = working.strokes.count
         if changed { applyCleanup(working) }
         scheduleDashFlush()

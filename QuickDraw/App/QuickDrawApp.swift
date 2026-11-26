@@ -9,6 +9,10 @@ struct QuickDrawApp: App {
     @AppStorage(CourtStyle.storageKey) private var courtStyle: CourtStyle = .classic
     @Environment(\.scenePhase) private var scenePhase
 
+    init() {
+        QDTips.configure()
+    }
+
     var body: some Scene {
         WindowGroup {
             RootView(session: session)

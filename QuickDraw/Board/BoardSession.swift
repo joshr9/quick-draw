@@ -73,7 +73,10 @@ final class BoardSession {
     /// Every drawing change from the board (canonical palette). Autosaves the scratchpad 0.5 s after the last one.
     func drawingDidChange(_ canonical: PKDrawing, isEdit: Bool) {
         drawing = canonical
-        if isEdit { editedSinceSave = true }
+        if isEdit {
+            editedSinceSave = true
+            QDTips.didDraw()
+        }
         refreshUndoState()
         autosave?.cancel()
         let work = DispatchWorkItem { [weak self] in self?.writeScratchpad() }

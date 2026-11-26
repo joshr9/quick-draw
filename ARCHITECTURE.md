@@ -312,3 +312,13 @@ With Clean Up on, a small hand-drawn O (one closed, roundish loop up to 90 pt ac
 ## Court styles
 
 **⋯ → Court Style**: Classic (white, or black in dark mode, with thin lines; follows Appearance), Hardwood (maple floor, paint stained a darker wood so all three inks read, heavier white lines; light UI), Chalkboard (slate board, chalk lines, light inks; dark UI). `CourtStyle` and `CourtPalette` in `DesignSystem.swift`. Exports and thumbnails stay Classic so shared images read anywhere.
+
+## Release (M5: TestFlight)
+
+Ready in the project: app icon (clipboard design; source image and the script that makes it full-bleed in `design/icon/`, the earlier flat design kept in `design/icon/flat-alternative/`), bundle ID `com.joshr9.quickdraw`, version 1.0 (1), Sports category, `ITSAppUsesNonExemptEncryption = NO` (no export-compliance question), `PrivacyInfo.xcprivacy` (UserDefaults, reason CA92.1; no tracking, no data collected), first-run tips (TipKit: players, save, tuck menu). Debug-only controls are compiled out of Release.
+
+To ship a build:
+1. Xcode → QuickDraw target → Signing & Capabilities → choose your Team (Apple Developer Program).
+2. App Store Connect → Apps → + → New App: iOS, name "Quick Draw" (or an available variant), bundle ID `com.joshr9.quickdraw`, SKU of your choice.
+3. Xcode → Product → Archive (destination "Any iOS Device") → Distribute App → App Store Connect → Upload.
+4. App Store Connect → TestFlight: answer the beta questions, add testers (internal right away; external after a quick beta review).

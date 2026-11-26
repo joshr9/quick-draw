@@ -2,6 +2,7 @@ import PencilKit
 import QuickDrawCore
 import SwiftData
 import SwiftUI
+import TipKit
 
 /// The Quick Draw screen. The whole screen is the whiteboard: the court is drawn straight onto it, as large as
 /// it will go, and compact controls float in the space the court leaves over (including the strip under a
@@ -30,6 +31,9 @@ struct BoardScreen: View {
     @AppStorage("stripMenuTucked") private var menuTucked = false
     @State private var menuDrag: CGFloat = 0
     @State private var menuRect: CGRect = .zero
+    private let playersTip = PlayersTip()
+    private let saveTip = SaveTip()
+    private let tuckTip = TuckMenuTip()
     /// An action waiting on "discard unsaved changes?".
     @State private var pendingDiscard: DiscardAction?
 
@@ -205,6 +209,7 @@ struct BoardScreen: View {
                     moreMenu
                     saveButton
                 }
+                .popoverTip(playersTip, arrowEdge: .bottom)
                 .padding(.top, 4)
                 .padding(.bottom, max(insets.bottom - 20, 6))
             }
@@ -216,6 +221,7 @@ struct BoardScreen: View {
     private var tuckableStripMenu: some View {
         let faded = session.penNearFloatingMenu
         return stripMenu
+            .popoverTip(tuckTip, arrowEdge: .trailing)
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { menuRect = $0 }
             .offset(x: menuTucked ? 140 : max(0, menuDrag))
             .opacity(menuTucked ? 0 : faded ? 0.12 : 1)
@@ -250,6 +256,7 @@ struct BoardScreen: View {
     }
 
     private func setMenuTucked(_ tucked: Bool) {
+        if tucked { tuckTip.invalidate(reason: .actionPerformed) }
         withAnimation(QD.Motion.spring(QD.Motion.toolbar, reduceMotion: reduceMotion)) {
             menuTucked = tucked
             menuDrag = 0
@@ -312,6 +319,7 @@ struct BoardScreen: View {
     /// The marker tray: three markers and the eraser in molded slots, then the thickness switch.
     private func tray(_ axis: Axis) -> some View {
         ToolPill(axis: axis) { trayContents(axis) }
+            .popoverTip(playersTip, arrowEdge: axis == .horizontal ? .bottom : .trailing)
     }
 
     /// Markers, eraser and thickness switch, for any tray.
@@ -364,11 +372,13 @@ struct BoardScreen: View {
                 .contentShape(Circle())
         }
         .buttonStyle(PressableStyle())
+        .popoverTip(saveTip)
         .accessibilityLabel(saved ? "Saved" : "Save play")
         .accessibilityValue(session.activePlayName ?? "")
     }
 
     private func saveTapped() {
+        saveTip.invalidate(reason: .actionPerformed)
         if session.activePlayID != nil {
             commitSave(name: nil, asNew: false)
         } else {

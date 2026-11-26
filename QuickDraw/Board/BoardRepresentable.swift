@@ -25,6 +25,10 @@ struct BoardRepresentable: UIViewRepresentable {
         host.onNearFloatingControl = { [weak session] near in
             DispatchQueue.main.async { session?.penNearFloatingMenu = near }
         }
+        host.onCleanedUp = { what in
+            // The coach found player markers on their own: that tip has done its job.
+            if what.contains(where: { $0.contains("player") }) { PlayersTip().invalidate(reason: .actionPerformed) }
+        }
         host.onHingeChanged = { [weak session] hasHinge in
             DispatchQueue.main.async { if session?.isFoldable != hasHinge { session?.isFoldable = hasHinge } }
         }
