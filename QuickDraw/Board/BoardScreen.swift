@@ -1,0 +1,521 @@
+import PencilKit
+import QuickDrawCore
+import SwiftData
+import SwiftUI
+
+/// The Quick Draw screen. The whole screen is the whiteboard: the court is drawn straight onto it, as large as
+/// it will go, and compact controls float in the space the court leaves over (including the strip under a
+/// Duo's status indicators).
+struct BoardScreen: View {
+    @Bindable var session: BoardSession
+    let placement: ToolLayout
+    @Binding var simulateFold: Bool
+    @AppStorage(AppearanceSetting.storageKey) private var appearance: AppearanceSetting = .system
+    @AppStorage(CourtStyle.storageKey) private var courtStyle: CourtStyle = .classic
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The court area measured for each arrangement. Kept per arrangement because a layout that is animating
+    /// out still reports its geometry for a moment, and must not overwrite the incoming one.
+    @State private var fitRects: [Arrangement: CGRect] = [:]
+    @Environment(\.modelContext) private var modelContext
+    @State private var undoTaps = 0
+    @State private var saveTaps = 0
+    /// Name prompt for a first save (or Save as New).
+    @State private var namingSave: NamingSave?
+    @State private var draftName = ""
+    @State private var savedToast: String?
+    @State private var showingPlays = false
+    @State private var sharing: ShareItem?
+    /// Folded Duo: the glass menu swiped off the edge (remembered). A small handle brings it back.
+    @AppStorage("stripMenuTucked") private var menuTucked = false
+    @State private var menuDrag: CGFloat = 0
+    @State private var menuRect: CGRect = .zero
+    /// An action waiting on "discard unsaved changes?".
+    @State private var pendingDiscard: DiscardAction?
+
+    private enum NamingSave { case first, asNew }
+    private enum DiscardAction { case newDrawing, open(Play) }
+    @State private var clearTaps = 0
+
+    private var theme: BoardTheme { BoardTheme(colorScheme) }
+
+    private enum Arrangement: Hashable {
+        /// iPhone portrait: court switch + history on top, tray at the bottom, basket-up half court.
+        case phonePortrait
+        /// Folded Duo: every control in the top-left corner beside the status indicators, so the basket-left
+        /// half court spans the full width beneath them.
+        case foldedPortrait
+        /// iPhone landscape / folded Duo on its side: court switch leading; history + tray trailing.
+        case phoneLandscape
+        /// iPad or unfolded Duo: one bottom tray; history beside the status indicators when there's a strip.
+        case large
+    }
+
+    private var arrangement: Arrangement {
+        switch placement {
+        case .compact: session.isFoldable ? .foldedPortrait : .phonePortrait
+        case .sideRails: .phoneLandscape
+        case .expanded: .large
+        }
+    }
+
+    var body: some View {
+        ZStack {
+            BoardRepresentable(session: session, theme: theme, style: courtStyle, fitRect: fitRects[arrangement] ?? .zero,
+                               floatingMenuRect: arrangement == .foldedPortrait && !menuTucked ? menuRect : .zero)
+                .ignoresSafeArea()
+            GeometryReader { geo in
+                chrome(insets: geo.safeAreaInsets)
+                    .ignoresSafeArea()
+            }
+        }
+        .animation(QD.Motion.spring(QD.Motion.toolbar, reduceMotion: reduceMotion), value: arrangement)
+        .sensoryFeedback(.selection, trigger: session.color)
+        .sensoryFeedback(.selection, trigger: session.erasing)
+        .sensoryFeedback(.selection, trigger: session.penWidth)
+        .onChange(of: session.penWidth) { session.erasing = false }
+        .sensoryFeedback(.impact(flexibility: .rigid, intensity: 0.7), trigger: session.courtMode)
+        .sensoryFeedback(.success, trigger: saveTaps)
+        .overlay(alignment: .top) { savedBadge }
+        .alert(namingSave == .asNew ? "Save as New Play" : "Save Play", isPresented: namingBinding) {
+            TextField("Name", text: $draftName)
+            Button("Cancel", role: .cancel) { namingSave = nil }
+            Button("Save") { commitSave(name: draftName, asNew: namingSave == .asNew) }
+        } message: {
+            Text("Name this play so you can find it later.")
+        }
+        .confirmationDialog("Discard unsaved changes?", isPresented: discardBinding, titleVisibility: .visible) {
+            Button("Discard Changes", role: .destructive) {
+                if let action = pendingDiscard { perform(action) }
+                pendingDiscard = nil
+            }
+        } message: {
+            Text(session.activePlayName.map { "Your edits to “\($0)” haven’t been saved." } ?? "This drawing hasn’t been saved.")
+        }
+        .sheet(item: $sharing) { item in
+            ShareSheet(item: item)
+                .presentationDetents([.medium, .large])
+        }
+        .sheet(isPresented: $showingPlays) {
+            PlaybookSheet(onOpen: { play in
+                showingPlays = false
+                request(.open(play))
+            }, onNewDrawing: {
+                showingPlays = false
+                request(.newDrawing)
+            }, activePlayID: session.activePlayID,
+               onShare: { play in
+                share(play.drawing, mode: play.courtType, name: play.name) // waits for the playbook to close
+                showingPlays = false
+            },
+               onDeleted: { session.playWasDeleted(id: $0) },
+               onRenamed: { session.playWasRenamed(id: $0, to: $1) })
+        }
+        .sensoryFeedback(.impact(weight: .light), trigger: undoTaps)
+        .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.6), trigger: menuTucked)
+        .sensoryFeedback(.selection, trigger: session.halfBasketLeft)
+        .sensoryFeedback(.impact(weight: .medium), trigger: clearTaps)
+    }
+
+    /// The space the court is fitted into, measured and handed to the board. Everything around it is still
+    /// drawable floor.
+    private func fitArea(_ owner: Arrangement) -> some View {
+        Color.clear
+            .allowsHitTesting(false)
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { fitRects[owner] = $0 }
+            .overlay(alignment: .top) { offscreenBadge.padding(.top, 8) }
+    }
+
+    /// Controls laid out over the full screen (edge to edge); `insets` are the system safe-area insets.
+    @ViewBuilder private func chrome(insets: EdgeInsets) -> some View {
+        switch arrangement {
+        case .phonePortrait:
+            VStack(spacing: 0) {
+                topBar
+                    .padding(.top, insets.top)
+                fitArea(.phonePortrait)
+                    .padding(.horizontal, 4)
+                    .padding(.top, 4)
+                tray(.horizontal)
+                    .padding(.top, 8)
+                    .padding(.bottom, max(insets.bottom - 8, 8))
+            }
+        case .foldedPortrait:
+            // Folded Duo: this screen is one panel of the open Duo, so it shows that same half court, full width,
+            // inset a little from the top edge. The menu floats over the court as a Liquid Glass column in the
+            // strip under the status indicators; only the marker tray sits below.
+            ZStack(alignment: .topTrailing) {
+                VStack(spacing: 0) {
+                    fitArea(.foldedPortrait)
+                        .padding(.horizontal, 4)
+                        .padding(.top, insets.top + 16)
+                    tray(.horizontal)
+                        .padding(.top, 6)
+                        .padding(.bottom, max(insets.bottom - 20, 6))
+                }
+                let menuTop = max(insets.trailing * 1.95, insets.top + 12)
+                tuckableStripMenu
+                    // Below the camera, time and Wi-Fi; centered in the strip.
+                    .padding(.top, menuTop)
+                    .padding(.trailing, max((insets.trailing - 58) / 2, 8))
+                if menuTucked {
+                    menuHandle
+                        .padding(.top, menuTop + 120)
+                        .transition(.opacity)
+                }
+            }
+        case .phoneLandscape:
+            HStack(spacing: 0) {
+                // One slim column per side so the court gets the width: every button on the leading side
+                // (bottom-aligned, clear of a Duo's camera), only the marker tray on the trailing side.
+                VStack(spacing: 2) {
+                    Spacer(minLength: 0)
+                    saveButton
+                    moreMenu
+                    historyButtons(includeClear: false)
+                    rotateButton
+                    CourtSwitch(selection: courtBinding, axis: .vertical)
+                }
+                .padding(.leading, insets.leading + 6)
+                .padding(.vertical, 8)
+                .padding(.bottom, insets.bottom / 2)
+                fitArea(.phoneLandscape)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 6)
+                    .padding(.bottom, insets.bottom / 2)
+                VStack {
+                    Spacer(minLength: 0)
+                    tray(.vertical)
+                    Spacer(minLength: 0)
+                }
+                .padding(.vertical, 8)
+                .padding(.trailing, insets.trailing + 6)
+            }
+        case .large:
+            // iPad / unfolded Duo: the court runs edge to edge (baseline to baseline across the whole width, the
+            // half-court line on the hinge); the status indicators sit over it. One dock below holds every tool.
+            // No court switch: large screens always show the full court.
+            VStack(spacing: 0) {
+                fitArea(.large)
+                    .padding(.top, insets.top)
+                ToolPill(axis: .horizontal) {
+                    trayContents(.horizontal)
+                    PillDivider(axis: .horizontal)
+                    historyButtons(includeClear: true, size: QD.Metrics.compactControl)
+                    moreMenu
+                    saveButton
+                }
+                .padding(.top, 4)
+                .padding(.bottom, max(insets.bottom - 20, 6))
+            }
+        }
+    }
+
+    /// The glass menu, swipeable off the right edge. It also fades away while ink passes near it, so the coach
+    /// can draw straight through that strip of court.
+    private var tuckableStripMenu: some View {
+        let faded = session.penNearFloatingMenu
+        return stripMenu
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { menuRect = $0 }
+            .offset(x: menuTucked ? 140 : max(0, menuDrag))
+            .opacity(menuTucked ? 0 : faded ? 0.12 : 1)
+            .allowsHitTesting(!menuTucked && !faded)
+            .animation(faded ? .easeOut(duration: 0.15) : .easeInOut(duration: 0.3).delay(0.35), value: faded)
+            .simultaneousGesture(DragGesture(minimumDistance: 12).onChanged { g in
+                menuDrag = g.translation.width
+            }.onEnded { g in
+                let tuck = g.translation.width > 44 || g.predictedEndTranslation.width > 140
+                setMenuTucked(tuck)
+            })
+            .accessibilityAction(named: "Hide menu") { setMenuTucked(true) }
+    }
+
+    /// A grabber at the screen edge: tap it or pull it left to bring the menu back.
+    private var menuHandle: some View {
+        Capsule()
+            .fill(QD.textSecondary.opacity(0.6))
+            .frame(width: 5, height: 46)
+            .overlay(Capsule().strokeBorder(.white.opacity(0.5), lineWidth: 0.5))
+            .frame(width: 32, height: 88, alignment: .trailing)
+            .padding(.trailing, 4)
+            .contentShape(Rectangle())
+            .onTapGesture { setMenuTucked(false) }
+            .gesture(DragGesture(minimumDistance: 8).onEnded { g in
+                if g.translation.width < -16 { setMenuTucked(false) }
+            })
+            .accessibilityElement()
+            .accessibilityLabel("Show menu")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { setMenuTucked(false) }
+    }
+
+    private func setMenuTucked(_ tucked: Bool) {
+        withAnimation(QD.Motion.spring(QD.Motion.toolbar, reduceMotion: reduceMotion)) {
+            menuTucked = tucked
+            menuDrag = 0
+        }
+        if tucked { UIAccessibility.post(notification: .announcement, argument: "Menu hidden. Use the handle at the edge to show it.") }
+    }
+
+    /// Folded Duo: the menu as one floating glass column over the court's edge.
+    private var stripMenu: some View {
+        GlassEffectContainer {
+            VStack(spacing: 4) {
+                CourtSwitch(selection: courtBinding, axis: .vertical)
+                rotateButton
+                historyButtons(includeClear: false)
+                moreMenu
+                saveButton
+            }
+            .padding(.vertical, 8)
+            .padding(.horizontal, 7)
+            .glassEffect(.regular, in: Capsule())
+        }
+        .animation(QD.Motion.spring(QD.Motion.toolbar, reduceMotion: reduceMotion), value: session.courtMode)
+    }
+
+    private var topBar: some View {
+        HStack(spacing: 0) {
+            CourtSwitch(selection: courtBinding)
+            rotateButton
+            Spacer(minLength: 8)
+            // On its own pill so it reads on any court style (white, wood, slate).
+            HStack(spacing: 0) { historyButtons(includeClear: false) }
+                .background(Capsule().fill(QD.elevated))
+                .overlay(Capsule().strokeBorder(QD.hairline, lineWidth: 0.5))
+                .padding(.trailing, 4)
+            moreMenu
+            saveButton
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, 8)
+    }
+
+    /// Turns the half court a quarter turn (basket top ↔ basket left). Only shown with the half court.
+    @ViewBuilder private var rotateButton: some View {
+        if session.courtMode == .half {
+            ToolIconButton(systemName: session.halfBasketLeft ? "rotate.right" : "rotate.left",
+                           label: session.halfBasketLeft ? "Put basket at top" : "Put basket on left",
+                           size: QD.Metrics.compactControl) {
+                session.rotateHalfCourt()
+            }
+            .transition(.scale.combined(with: .opacity))
+        }
+    }
+
+    private var courtBinding: Binding<CourtMode> {
+        Binding(get: { session.courtMode }, set: { session.chooseCourt($0) })
+    }
+
+    // MARK: - Tools
+
+    /// The marker tray: three markers and the eraser in molded slots, then the thickness switch.
+    private func tray(_ axis: Axis) -> some View {
+        ToolPill(axis: axis) { trayContents(axis) }
+    }
+
+    /// Markers, eraser and thickness switch, for any tray.
+    @ViewBuilder private func trayContents(_ axis: Axis) -> some View {
+        ForEach(InkColor.allCases) { ink in
+            InstrumentSlot(kind: .marker(theme.color(for: ink)), label: "\(ink.accessibilityName) marker",
+                           selected: !session.erasing && session.color == ink, axis: axis) {
+                session.selectColor(ink)
+            }
+        }
+        InstrumentSlot(kind: .eraser(dark: theme == .dark), label: "Eraser", selected: session.erasing, axis: axis) {
+            session.erasing.toggle()
+        }
+        PillDivider(axis: axis)
+        ThicknessSwitch(width: $session.penWidth, axis: axis)
+    }
+
+    @ViewBuilder private func historyButtons(includeClear: Bool, size: CGFloat? = nil) -> some View {
+        let size = size ?? QD.Metrics.compactControl
+        ToolIconButton(systemName: "arrow.uturn.backward", label: "Undo", isEnabled: session.canUndo, size: size) {
+            session.undo()
+            undoTaps += 1
+        }
+        ToolIconButton(systemName: "arrow.uturn.forward", label: "Redo", isEnabled: session.canRedo, size: size) {
+            session.redo()
+            undoTaps += 1
+        }
+        if includeClear {
+            ToolIconButton(systemName: "trash", label: "Clear board", isEnabled: !session.drawing.strokes.isEmpty, size: size) {
+                session.clear()
+                clearTaps += 1
+            }
+        }
+    }
+
+    // MARK: - Saving
+
+    /// Save: updates the play on the board, or asks for a name the first time. Shows a check once saved.
+    private var saveButton: some View {
+        let saved = session.activePlayID != nil && !session.isDirty
+        return Button(action: saveTapped) {
+            Image(systemName: saved ? "checkmark" : "square.and.arrow.down")
+                .font(.system(size: 16, weight: .bold))
+                .contentTransition(.symbolEffect(.replace))
+                .foregroundStyle(.white)
+                .frame(width: 36, height: 36)
+                .background(Circle().fill(QD.accent))
+                .shadow(color: QD.accent.opacity(0.35), radius: 6, y: 2)
+                .frame(width: QD.Metrics.compactControl, height: QD.Metrics.compactControl)
+                .contentShape(Circle())
+        }
+        .buttonStyle(PressableStyle())
+        .accessibilityLabel(saved ? "Saved" : "Save play")
+        .accessibilityValue(session.activePlayName ?? "")
+    }
+
+    private func saveTapped() {
+        if session.activePlayID != nil {
+            commitSave(name: nil, asNew: false)
+        } else {
+            draftName = PlayNaming.defaultName(for: Date())
+            namingSave = .first
+        }
+    }
+
+    private func commitSave(name: String?, asNew: Bool) {
+        namingSave = nil
+        guard let play = try? session.save(in: modelContext, name: name, asNew: asNew) else { return }
+        saveTaps += 1
+        UIAccessibility.post(notification: .announcement, argument: "Saved \(play.name)")
+        withAnimation(QD.Motion.spring(QD.Motion.toolbar, reduceMotion: reduceMotion)) { savedToast = "Saved “\(play.name)”" }
+        let shown = savedToast
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
+            if savedToast == shown { withAnimation(.easeOut(duration: 0.25)) { savedToast = nil } }
+        }
+    }
+
+    @ViewBuilder private var savedBadge: some View {
+        if let text = savedToast {
+            Label(text, systemImage: "checkmark.circle.fill")
+                .font(QD.Typeface.badge)
+                .foregroundStyle(QD.textPrimary)
+                .lineLimit(1)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(Capsule().fill(QD.elevated))
+                .overlay(Capsule().strokeBorder(QD.hairline, lineWidth: 0.5))
+                .shadow(color: .black.opacity(0.14), radius: 8, y: 3)
+                .padding(.top, 60)
+                .transition(.move(edge: .top).combined(with: .opacity))
+                .allowsHitTesting(false)
+        }
+    }
+
+    /// Exports a play as a PNG (what the board shows, light palette) and opens the share sheet.
+    private func share(_ drawing: PKDrawing, mode: CourtMode, name: String?) {
+        let image = PlayExporter.image(canonical: drawing, mode: mode, halfBasketLeft: session.halfBasketLeft, name: name)
+        let item = ShareItem(image: image, title: name ?? "Quick Draw play")
+        // Let a closing sheet finish before presenting the next one.
+        DispatchQueue.main.asyncAfter(deadline: .now() + (showingPlays ? 0.45 : 0)) { sharing = item }
+    }
+
+    /// Runs an action that replaces the board, confirming first if there are unsaved changes.
+    private func request(_ action: DiscardAction) {
+        if session.isDirty { pendingDiscard = action } else { perform(action) }
+    }
+
+    private func perform(_ action: DiscardAction) {
+        switch action {
+        case .newDrawing:
+            session.newDrawing()
+            UIAccessibility.post(notification: .announcement, argument: "New drawing")
+        case .open(let play): session.open(play)
+        }
+    }
+
+    private var namingBinding: Binding<Bool> {
+        Binding(get: { namingSave != nil }, set: { if !$0 { namingSave = nil } })
+    }
+
+    private var discardBinding: Binding<Bool> {
+        Binding(get: { pendingDiscard != nil }, set: { if !$0 { pendingDiscard = nil } })
+    }
+
+    // MARK: - Secondary actions
+
+    private var moreMenu: some View {
+        Menu {
+            Section(session.activePlayName ?? "Unsaved Drawing") {
+                Button { showingPlays = true } label: { Label("Playbook", systemImage: "rectangle.on.rectangle.angled") }
+                Button { request(.newDrawing) } label: { Label("New Drawing", systemImage: "square.and.pencil") }
+                Button {
+                    share(session.drawing, mode: session.courtMode, name: session.activePlayName)
+                } label: { Label("Share Image", systemImage: "square.and.arrow.up") }
+                .disabled(session.drawing.strokes.isEmpty)
+                if session.activePlayID != nil {
+                    Button {
+                        draftName = PlayNaming.duplicateName(of: session.activePlayName ?? "Play")
+                        namingSave = .asNew
+                    } label: { Label("Save as New Play", systemImage: "plus.square.on.square") }
+                }
+            }
+            if arrangement != .large {
+                Button(role: .destructive) {
+                    session.clear()
+                    clearTaps += 1
+                } label: {
+                    Label("Clear Board", systemImage: "trash")
+                }
+                .disabled(session.drawing.strokes.isEmpty)
+            }
+            Picker(selection: $courtStyle) {
+                ForEach(CourtStyle.allCases) { Label($0.label, systemImage: $0.systemImage).tag($0) }
+            } label: {
+                Label("Court Style", systemImage: "paintpalette")
+            }
+            .pickerStyle(.menu)
+            if courtStyle == .classic {
+                // Hardwood and Chalkboard pick their own light/dark.
+                Picker(selection: $appearance) {
+                    ForEach(AppearanceSetting.allCases) { Text($0.label).tag($0) }
+                } label: {
+                    Label("Appearance", systemImage: "circle.lefthalf.filled")
+                }
+                .pickerStyle(.menu)
+            }
+            Toggle(isOn: $session.autoClean) {
+                Label("Clean Up Arrows, Passes & Players", systemImage: "wand.and.stars")
+            }
+            #if DEBUG
+            Section("Debug") {
+                Toggle("Simulate Folded Phone", isOn: $simulateFold)
+            }
+            #endif
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 16, weight: .bold))
+                .foregroundStyle(QD.textPrimary)
+                .frame(width: 34, height: 34)
+                .background(Circle().fill(QD.elevated))
+                .overlay(Circle().strokeBorder(QD.hairline, lineWidth: 0.5))
+                .frame(width: QD.Metrics.compactControl, height: QD.Metrics.compactControl)
+                .contentShape(Circle())
+        }
+        .accessibilityLabel("More")
+    }
+
+    @ViewBuilder private var offscreenBadge: some View {
+        if session.courtMode == .half, session.hiddenMarks > 0 {
+            Button { session.chooseCourt(.full) } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                    Text("\(session.hiddenMarks) more on full court")
+                }
+                .font(QD.Typeface.badge)
+                .foregroundStyle(QD.textPrimary)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(Capsule().fill(QD.elevated))
+                .overlay(Capsule().strokeBorder(QD.hairline, lineWidth: 0.5))
+                .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
+            }
+            .buttonStyle(PressableStyle())
+            .transition(.opacity)
+        }
+    }
+}
