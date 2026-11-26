@@ -162,6 +162,53 @@ private func run(_ strokes: [PKStroke], flushAtEnd: Bool = false) -> (PKDrawing,
         #expect(abs(b.midX - 113) < 3 && abs(b.midY - 113.5) < 3)
     }
 
+    @Test func offCenterXWithPenHooksStillCounts() {
+        // Crosses about a third of the way along one stroke; both strokes flick at the end.
+        let t = Date()
+        var a = line(from: CGPoint(x: 100, y: 100), to: CGPoint(x: 140, y: 140), wobble: 1.5)
+        a += [CGPoint(x: 143, y: 138), CGPoint(x: 146, y: 134)]
+        var b = [CGPoint(x: 128, y: 92)]
+        b += line(from: CGPoint(x: 130, y: 96), to: CGPoint(x: 104, y: 126), wobble: 1.5)
+        let (_, what) = run([stroke(a, date: t), stroke(b, date: t.addingTimeInterval(0.5))])
+        #expect(what == ["player X"])
+    }
+
+    @Test func oneStrokeXCounts() throws {
+        // Down one diagonal, up the side, down the other, without lifting.
+        var pts = line(from: CGPoint(x: 200, y: 200), to: CGPoint(x: 236, y: 236))
+        pts += line(from: CGPoint(x: 236, y: 236), to: CGPoint(x: 237, y: 201)).dropFirst()
+        pts += line(from: CGPoint(x: 237, y: 201), to: CGPoint(x: 201, y: 237)).dropFirst()
+        let (d, what) = run([stroke(pts)])
+        #expect(what == ["player X"])
+        #expect(d.strokes.count == 2)
+        let b = d.strokes[0].renderBounds.union(d.strokes[1].renderBounds)
+        #expect(abs(b.midX - 218.5) < 4 && abs(b.midY - 218.5) < 4)
+    }
+
+    @Test func sparseOneStrokeXCounts() {
+        // Few samples, like a quick flick: PencilKit's spline rounds the corners.
+        let pts = [(100, 420), (112, 432), (124, 444), (136, 456), (137, 444), (137, 432), (137, 421),
+                   (125, 433), (113, 445), (101, 457)].map { CGPoint(x: $0.0, y: $0.1) }
+        let (_, what) = run([stroke(pts)])
+        #expect(what == ["player X"])
+    }
+
+    @Test func sparseTwoStrokeXCounts() {
+        let t = Date()
+        let a = [(240, 400), (252, 413), (264, 426), (276, 439), (279, 436)].map { CGPoint(x: $0.0, y: $0.1) }
+        let b = [(270, 397), (263, 408), (255, 420), (247, 432)].map { CGPoint(x: $0.0, y: $0.1) }
+        let (_, what) = run([stroke(a, date: t), stroke(b, date: t.addingTimeInterval(0.4))])
+        #expect(what == ["player X"])
+    }
+
+    @Test func aZIsNotAnX() {
+        var pts = line(from: CGPoint(x: 300, y: 300), to: CGPoint(x: 340, y: 300))
+        pts += line(from: CGPoint(x: 340, y: 300), to: CGPoint(x: 300, y: 340)).dropFirst()
+        pts += line(from: CGPoint(x: 300, y: 340), to: CGPoint(x: 340, y: 340)).dropFirst()
+        let (_, what) = run([stroke(pts)])
+        #expect(!what.contains("player X"))
+    }
+
     @Test func aTShapeIsNotAnX() {
         let t = Date()
         let (_, what) = run([

@@ -74,6 +74,12 @@ public final class StrokeCleanup {
             }
         }
         pendingDashes = 0
+        if let x = makeSingleStrokeX(newPts, ink: new.ink, pen: Self.width(of: new)) {
+            strokes.removeLast()
+            strokes += x
+            var d = drawing; d.strokes = strokes
+            return .replace(d, (changed + ["player X"]).joined(separator: " + "))
+        }
         if let o = makePlayerO(newPts, ink: new.ink, width: Self.width(of: new)) {
             strokes[strokes.count - 1] = o
             var d = drawing; d.strokes = strokes
@@ -249,27 +255,62 @@ public final class StrokeCleanup {
         return Self.makeStroke(along: ring, ink: ink, width: playerWidth(width), closed: true)
     }
 
-    /// Two short, nearly straight strokes crossing near their middles: a defensive player.
+    /// Two short, nearly straight strokes that cross: a defensive player.
     private func makePlayerX(first: PKStroke, second: PKStroke) -> [PKStroke]? {
+        guard second.path.creationDate.timeIntervalSince(first.path.creationDate) < 3 else { return nil }
         let u = unitsPerPoint
-        guard second.path.creationDate.timeIntervalSince(first.path.creationDate) < 2.5 else { return nil }
         let p1 = Self.points(first, spacing: 1.5 * u), p2 = Self.points(second, spacing: 1.5 * u)
-        guard let a1 = p1.first, let b1 = p1.last, let a2 = p2.first, let b2 = p2.last else { return nil }
+        guard let hit = crossing(p1, p2) else { return nil }
+        return cleanX(at: hit, ink: first.ink, pen: max(Self.width(of: first), Self.width(of: second)))
+    }
+
+    /// An X drawn without lifting: down one diagonal, across, down the other (three straight runs, the first
+    /// and last crossing).
+    private func makeSingleStrokeX(_ pts: [CGPoint], ink: PKInk, pen: CGFloat) -> [PKStroke]? {
+        let u = unitsPerPoint
+        let box = Self.bounds(pts)
+        let size = max(box.width, box.height)
+        guard pts.count >= 12, size >= 10 * u, size <= 90 * u else { return nil }
+        // First and last straight runs are the two diagonals; whatever lies between (one turn, or a rounded
+        // turn that reads as two) is the hop across.
+        let corners = Self.simplify(pts, epsilon: max(0.12 * size, 3 * u))
+        guard (4...6).contains(corners.count) else { return nil }
+        let leg1 = Array(pts[corners[0]...corners[1]])
+        let joint = Array(pts[corners[1]...corners[corners.count - 2]])
+        let leg2 = Array(pts[corners[corners.count - 2]...corners[corners.count - 1]])
+        guard let hit = crossing(leg1, leg2) else { return nil }
+        // The connecting run is a short hop, not a third stroke of the letter.
+        let hop = Self.length(joint)
+        guard hop <= 1.4 * max(Self.length(leg1), Self.length(leg2)) else { return nil }
+        return cleanX(at: hit, ink: ink, pen: pen)
+    }
+
+    /// Where two roughly straight runs cross like an X (not a T or an L), or nil. Pen hooks at the ends are
+    /// ignored; the crossing may sit well off-center, as it does in real handwriting.
+    private func crossing(_ r1: [CGPoint], _ r2: [CGPoint]) -> CGPoint? {
+        let u = unitsPerPoint
+        let s1 = Self.trimHooks(r1), s2 = Self.trimHooks(r2)
+        guard let a1 = s1.first, let b1 = s1.last, let a2 = s2.first, let b2 = s2.last else { return nil }
         let l1 = a1.distance(to: b1), l2 = a2.distance(to: b2)
-        guard l1 >= 8 * u, l2 >= 8 * u, max(l1, l2) <= 60 * u, max(l1, l2) <= 2 * min(l1, l2) else { return nil }
-        guard isNearlyStraight(p1, tolerance: 0.18), isNearlyStraight(p2, tolerance: 0.18) else { return nil }
+        guard l1 >= 8 * u, l2 >= 8 * u, max(l1, l2) <= 70 * u, max(l1, l2) <= 2.5 * min(l1, l2) else { return nil }  // longer crossings are plays, not players
+        guard isNearlyStraight(s1, tolerance: 0.22), isNearlyStraight(s2, tolerance: 0.22) else { return nil }
         let angle = (b1 - a1).angle(to: b2 - a2)
-        guard angle > .pi * 40 / 180, angle < .pi * 140 / 180 else { return nil }
-        guard let hit = Self.intersection(a1, b1, a2, b2) else { return nil }
-        // Crossing near both middles (not a T or an L).
+        guard angle > .pi * 35 / 180, angle < .pi * 145 / 180 else { return nil }
+        // Extend each run a little: a quick X often barely reaches the other line.
+        let e1 = (b1 - a1) * 0.12, e2 = (b2 - a2) * 0.12
+        guard let hit = Self.intersection(a1 - e1, b1 + e1, a2 - e2, b2 + e2) else { return nil }
         let m1 = (a1 + b1) * 0.5, m2 = (a2 + b2) * 0.5
-        guard hit.distance(to: m1) <= 0.3 * l1, hit.distance(to: m2) <= 0.3 * l2 else { return nil }
-        let w = playerWidth(max(Self.width(of: first), Self.width(of: second)))
-        let h = Self.playerSizePoints * u / 2 * 0.85
+        guard hit.distance(to: m1) <= 0.45 * l1, hit.distance(to: m2) <= 0.45 * l2 else { return nil }
+        return hit
+    }
+
+    private func cleanX(at hit: CGPoint, ink: PKInk, pen: CGFloat) -> [PKStroke] {
+        let w = playerWidth(pen)
+        let h = Self.playerSizePoints * unitsPerPoint / 2 * 0.85
         let group = Date()
         return [
-            Self.makeStroke(along: [hit + CGPoint(x: -h, y: -h), hit + CGPoint(x: h, y: h)], ink: first.ink, width: w, creationDate: group),
-            Self.makeStroke(along: [hit + CGPoint(x: h, y: -h), hit + CGPoint(x: -h, y: h)], ink: first.ink, width: w, creationDate: group),
+            Self.makeStroke(along: [hit + CGPoint(x: -h, y: -h), hit + CGPoint(x: h, y: h)], ink: ink, width: w, creationDate: group),
+            Self.makeStroke(along: [hit + CGPoint(x: h, y: -h), hit + CGPoint(x: -h, y: h)], ink: ink, width: w, creationDate: group),
         ]
     }
 
@@ -295,6 +336,28 @@ public final class StrokeCleanup {
     static func width(of s: PKStroke) -> CGFloat {
         let sizes = s.path.map(\.size.width).sorted()
         return sizes.isEmpty ? 5 : sizes[Int(Double(sizes.count - 1) * 0.75)]
+    }
+
+    /// Drops the first and last bit of a run, where a pen tends to hook in and out.
+    static func trimHooks(_ p: [CGPoint]) -> [CGPoint] {
+        guard p.count >= 10 else { return p }
+        let n = p.count / 10
+        return Array(p[n..<(p.count - n)])
+    }
+
+    /// Ramer–Douglas–Peucker: indices of the corner points that describe `p` within `epsilon`.
+    static func simplify(_ p: [CGPoint], epsilon: CGFloat) -> [Int] {
+        guard p.count > 2 else { return Array(p.indices) }
+        func rdp(_ i: Int, _ j: Int) -> [Int] {
+            var far = i, dist: CGFloat = 0
+            for k in (i + 1)..<j {
+                let d = p[k].distanceToLine(p[i], p[j])
+                if d > dist { dist = d; far = k }
+            }
+            guard dist > epsilon, far > i else { return [i, j] }
+            return rdp(i, far).dropLast() + rdp(far, j)
+        }
+        return rdp(0, p.count - 1)
     }
 
     static func bounds(_ p: [CGPoint]) -> CGRect {

@@ -81,6 +81,7 @@ struct BoardScreen: View {
         .sensoryFeedback(.impact(flexibility: .rigid, intensity: 0.7), trigger: session.courtMode)
         .sensoryFeedback(.success, trigger: saveTaps)
         .overlay(alignment: .top) { savedBadge }
+        .overlay(alignment: .bottom) { tipCards }
         .alert(namingSave == .asNew ? "Save as New Play" : "Save Play", isPresented: namingBinding) {
             TextField("Name", text: $draftName)
             Button("Cancel", role: .cancel) { namingSave = nil }
@@ -209,7 +210,6 @@ struct BoardScreen: View {
                     moreMenu
                     saveButton
                 }
-                .popoverTip(playersTip, arrowEdge: .bottom)
                 .padding(.top, 4)
                 .padding(.bottom, max(insets.bottom - 20, 6))
             }
@@ -221,7 +221,6 @@ struct BoardScreen: View {
     private var tuckableStripMenu: some View {
         let faded = session.penNearFloatingMenu
         return stripMenu
-            .popoverTip(tuckTip, arrowEdge: .trailing)
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { menuRect = $0 }
             .offset(x: menuTucked ? 140 : max(0, menuDrag))
             .opacity(menuTucked ? 0 : faded ? 0.12 : 1)
@@ -262,6 +261,20 @@ struct BoardScreen: View {
             menuDrag = 0
         }
         if tucked { UIAccessibility.post(notification: .announcement, argument: "Menu hidden. Use the handle at the edge to show it.") }
+    }
+
+    /// First-run tips as small floating cards just above the tray. Unlike popovers they never block the court:
+    /// a popover swallows the next touch to dismiss itself, which ate the first line of a coach's X.
+    private var tipCards: some View {
+        VStack(spacing: 8) {
+            TipView(playersTip)
+            TipView(saveTip)
+            if arrangement == .foldedPortrait { TipView(tuckTip) }
+        }
+        .tipBackground(QD.elevated)
+        .frame(maxWidth: 380)
+        .padding(.horizontal, 16)
+        .padding(.bottom, arrangement == .phoneLandscape ? 12 : 118)
     }
 
     /// Folded Duo: the menu as one floating glass column over the court's edge.
@@ -319,7 +332,6 @@ struct BoardScreen: View {
     /// The marker tray: three markers and the eraser in molded slots, then the thickness switch.
     private func tray(_ axis: Axis) -> some View {
         ToolPill(axis: axis) { trayContents(axis) }
-            .popoverTip(playersTip, arrowEdge: axis == .horizontal ? .bottom : .trailing)
     }
 
     /// Markers, eraser and thickness switch, for any tray.
@@ -372,7 +384,6 @@ struct BoardScreen: View {
                 .contentShape(Circle())
         }
         .buttonStyle(PressableStyle())
-        .popoverTip(saveTip)
         .accessibilityLabel(saved ? "Saved" : "Save play")
         .accessibilityValue(session.activePlayName ?? "")
     }
