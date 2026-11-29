@@ -194,11 +194,12 @@ struct BoardScreen: View {
                         .padding(.leading, 1)
                         .padding(.trailing, 7)
                         .padding(.top, insets.top + 7)
-                    // Tray in the middle, steps on the left. The pill is an overlay so it can never change how
+                    // Tray in the middle, steps on the left, undo/redo on the right (in thumb reach). The pills are overlays so it can never change how
                     // wide the court gets (in the stack it narrowed the court by the status strip's width).
                     tray(.horizontal)
                         .frame(maxWidth: .infinity)
                         .overlay(alignment: .leading) { stepPill.padding(.leading, 4) }
+                        .overlay(alignment: .trailing) { undoPill.padding(.trailing, 4) }
                         .padding(.top, 6)
                     .padding(.bottom, max(insets.bottom - 20, 6))
                 }
@@ -360,7 +361,6 @@ struct BoardScreen: View {
             VStack(spacing: 4) {
                 CourtSwitch(selection: courtBinding, axis: .vertical)
                 rotateButton
-                historyButtons(includeClear: false)
                 moreMenu
                 saveButton
             }
@@ -468,6 +468,16 @@ struct BoardScreen: View {
                     onPrevious: { changeStep { session.goToStep(session.currentStep - 1) } },
                     onNext: { changeStep { session.goToStep(session.currentStep + 1) } },
                     onAdd: { addStep() })
+    }
+
+    /// Undo and redo on their own small pill, for the folded Duo's bottom row.
+    private var undoPill: some View {
+        HStack(spacing: 0) { historyButtons(includeClear: false) }
+            .padding(.horizontal, 4)
+            .padding(.vertical, 2)
+            .background(Capsule().fill(QD.elevated))
+            .overlay(Capsule().strokeBorder(QD.hairline, lineWidth: 0.5))
+            .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
     }
 
     private var stepPill: some View {
