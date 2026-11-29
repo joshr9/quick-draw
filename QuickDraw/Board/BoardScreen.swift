@@ -194,11 +194,10 @@ struct BoardScreen: View {
                         .padding(.leading, 1)
                         .padding(.trailing, 7)
                         .padding(.top, insets.top + 7)
-                    // Tray on the right, steps on the left. The pill is an overlay so it can never change how
+                    // Tray in the middle, steps on the left. The pill is an overlay so it can never change how
                     // wide the court gets (in the stack it narrowed the court by the status strip's width).
                     tray(.horizontal)
-                        .frame(maxWidth: .infinity, alignment: .trailing)
-                        .padding(.trailing, 6)
+                        .frame(maxWidth: .infinity)
                         .overlay(alignment: .leading) { stepPill.padding(.leading, 4) }
                         .padding(.top, 6)
                     .padding(.bottom, max(insets.bottom - 20, 6))
@@ -345,8 +344,7 @@ struct BoardScreen: View {
     /// a popover swallows the next touch to dismiss itself, which ate the first line of a coach's X.
     private var tipCards: some View {
         VStack(spacing: 8) {
-            if let tip = tips.currentTip, arrangement == .foldedPortrait || !(tip is TuckMenuTip),
-               isLarge || !(tip is GesturesTip) {
+            if let tip = tips.currentTip, arrangement == .foldedPortrait || !(tip is TuckMenuTip) {
                 TipView(tip)
             }
         }
@@ -414,21 +412,13 @@ struct BoardScreen: View {
     }
 
     /// Markers, eraser and thickness switch, for any tray.
+    /// Markers and eraser for the phone trays. Like everywhere else, tapping the marker already in hand opens its
+    /// thickness (no separate switch).
     @ViewBuilder private func trayContents(_ axis: Axis) -> some View {
-        ForEach(InkColor.allCases) { ink in
-            InstrumentSlot(kind: .marker(theme.color(for: ink)), label: "\(ink.accessibilityName) marker",
-                           selected: !session.erasing && session.color == ink, axis: axis) {
-                session.selectColor(ink)
-            }
-        }
-        InstrumentSlot(kind: .eraser(dark: theme == .dark), label: "Eraser", selected: session.erasing, axis: axis) {
-            session.erasing.toggle()
-        }
-        PillDivider(axis: axis)
-        ThicknessSwitch(width: $session.penWidth, axis: axis, color: inkPreview)
+        markerSlots(axis)
     }
 
-    /// Large screens: markers and eraser only. Tapping the marker already in hand opens its thickness.
+    /// Markers and eraser. Tapping the marker already in hand opens its thickness.
     /// `bottomUp` puts the first (most used) marker lowest, for a side rail.
     @ViewBuilder private func markerSlots(_ axis: Axis, bottomUp: Bool = false) -> some View {
         let inks = bottomUp ? Array(InkColor.allCases.reversed()) : InkColor.allCases
