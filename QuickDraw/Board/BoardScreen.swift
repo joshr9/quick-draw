@@ -249,21 +249,25 @@ struct BoardScreen: View {
                 .padding(.bottom, max(insets.bottom - 20, 6))
             }
         case .largeTall:
+            // Grouped by how often each is used. The markers sit at the bottom, where the hand holding the
+            // device can reach them; undo and steps in the middle; save and the menu up in the corner.
             HStack(spacing: 0) {
                 fitArea(.largeTall)
                     .padding(.top, max(insets.top, 16))
                     .padding(.bottom, max(insets.bottom, 16))
                     .padding(.leading, max(insets.leading, 8))
-                ToolPill(axis: .vertical) {
-                    trayContents(.vertical)
-                    PillDivider(axis: .vertical)
-                    historyButtons(includeClear: true, size: QD.Metrics.compactControl)
-                    PillDivider(axis: .vertical)
-                    VStack(spacing: 0) { stepButtons(size: QD.Metrics.compactControl) }
-                    PillDivider(axis: .vertical)
-                    moreMenu
-                    saveButton
+                VStack(spacing: 12) {
+                    ToolPill(axis: .vertical) {
+                        saveButton
+                        moreMenu
+                    }
+                    Spacer(minLength: 12)
+                    ToolPill(axis: .vertical) { historyButtons(includeClear: false) }
+                    ToolPill(axis: .vertical) { VStack(spacing: 0) { stepButtons(size: QD.Metrics.compactControl) } }
+                    ToolPill(axis: .vertical) { trayContentsBottomUp }
                 }
+                .padding(.top, max(insets.top, 16))
+                .padding(.bottom, max(insets.bottom, 16))
                 .padding(.leading, 8)
                 .padding(.trailing, max(insets.trailing, 10))
             }
@@ -401,6 +405,22 @@ struct BoardScreen: View {
         }
         PillDivider(axis: axis)
         ThicknessSwitch(width: $session.penWidth, axis: axis)
+    }
+
+    /// The tray for a side rail, ordered for the thumb: thickness on top, then the eraser, then the markers with
+    /// the first (most used) one lowest.
+    @ViewBuilder private var trayContentsBottomUp: some View {
+        ThicknessSwitch(width: $session.penWidth, axis: .vertical)
+        PillDivider(axis: .vertical)
+        InstrumentSlot(kind: .eraser(dark: theme == .dark), label: "Eraser", selected: session.erasing, axis: .vertical) {
+            session.erasing.toggle()
+        }
+        ForEach(InkColor.allCases.reversed()) { ink in
+            InstrumentSlot(kind: .marker(theme.color(for: ink)), label: "\(ink.accessibilityName) marker",
+                           selected: !session.erasing && session.color == ink, axis: .vertical) {
+                session.selectColor(ink)
+            }
+        }
     }
 
     @ViewBuilder private func historyButtons(includeClear: Bool, size: CGFloat? = nil) -> some View {
@@ -567,7 +587,7 @@ struct BoardScreen: View {
                     Label("Delete Step \(session.currentStep + 1)", systemImage: "minus.square")
                 }
             }
-            if !isLarge {
+            if arrangement != .large { // the iPad dock has its own trash button
                 Button(role: .destructive) {
                     session.clear()
                     clearTaps += 1
