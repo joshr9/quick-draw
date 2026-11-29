@@ -40,9 +40,9 @@ enum PlayExporter {
             cg.scaleBy(x: scale, y: scale)
             cg.translateBy(x: -region.minX, y: -region.minY)
             if mode == .half {
-                // Like the board: nothing past the half-court line.
+                // Like the board: nothing past the half-court line's outer edge, so the corners are square.
                 cg.clip(to: CGRect(x: region.minX, y: region.minY,
-                                   width: CourtGeometry.halfCourtLineX + 1 - region.minX, height: region.height))
+                                   width: CourtGeometry.halfCourtLineX + 1.25 / scale - region.minX, height: region.height))
             }
             cg.setStrokeColor(theme.courtLine.cgColor)
             cg.setLineCap(.round)

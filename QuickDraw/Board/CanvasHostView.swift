@@ -18,7 +18,7 @@ final class CourtLayerView: UIView {
     private let boundary = CAShapeLayer()
     private let dashed = CAShapeLayer()
     private let rims = CAShapeLayer()
-    private let fade = CAGradientLayer()
+    private let cutMask = CALayer()
     private var shapeLayers: [CAShapeLayer] { [surface, paint, lines, boundary, dashed, rims] }
 
     var theme: BoardTheme = .light { didSet { applyTheme() } }
@@ -44,8 +44,7 @@ final class CourtLayerView: UIView {
             layer.addSublayer(l)
         }
         for l in [lines, boundary, dashed, rims] { l.fillColor = nil }
-        fade.startPoint = CGPoint(x: 0, y: 0.5)
-        fade.endPoint = CGPoint(x: 1, y: 0.5)
+        cutMask.backgroundColor = UIColor.black.cgColor
         applyTheme() // didSet doesn't fire inside init
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -66,11 +65,11 @@ final class CourtLayerView: UIView {
         rims.lineWidth = 1.5 * unit
 
         if let x = hideBeyondX, bounds.width > 0 {
-            let cut = (x * fit - offset.x) / bounds.width
-            fade.frame = bounds
-            fade.colors = [UIColor.black.cgColor, UIColor.black.cgColor, UIColor.clear.cgColor, UIColor.clear.cgColor]
-            fade.locations = [0, NSNumber(value: Double(cut)), NSNumber(value: Double(cut) + 0.0001), 1]
-            layer.mask = fade
+            // Flush with the outer edge of the half-court line, so the sidelines end square on it.
+            // A solid rectangle, not a gradient: gradients render at 1× and smeared the edge past the line.
+            let cut = (x + lines.lineWidth / 2) * fit - offset.x
+            cutMask.frame = CGRect(x: 0, y: 0, width: max(0, cut), height: bounds.height)
+            layer.mask = cutMask
         } else {
             layer.mask = nil
         }
@@ -533,7 +532,7 @@ final class CanvasHostView: UIView, PKCanvasViewDelegate {
 
         court.frame = board.bounds
         // Half court ends at the half-court line (plus a line width so the line itself shows).
-        court.place(offset: offset, fit: fit, hideBeyondX: mode == .half ? CourtGeometry.halfCourtLineX + 2 / fit : nil)
+        court.place(offset: offset, fit: fit, hideBeyondX: mode == .half ? CourtGeometry.halfCourtLineX : nil)
         canvas.frame = board.bounds
 
         // Fixed zoom: content coordinates == court space.
