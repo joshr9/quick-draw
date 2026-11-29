@@ -13,6 +13,8 @@ import PencilKit
 /// All thresholds are in screen points (× unitsPerPoint) so they feel the same on every device.
 public final class StrokeCleanup {
     public var unitsPerPoint: CGFloat = 1
+    /// The board shows the court turned 90° (so new player numbers are drawn to read upright on screen).
+    public var viewTurned = false
     public var pendingDashes = 0
 
     public init() {}
@@ -483,7 +485,7 @@ public final class StrokeCleanup {
             if next <= 5 {
                 strokes += PlayerDigits.strokes(next, center: player.center, height: player.radius * 1.05,
                                                 ink: ring.ink, width: Self.width(of: ring) * 0.8,
-                                                group: ring.path.creationDate)
+                                                group: ring.path.creationDate, turned: viewTurned)
             }
             return .replace(PKDrawing(strokes: strokes), next <= 5 ? "player number" : "player number cleared")
         }

@@ -11,6 +11,7 @@ final class BoardSession {
         static let court = "lastCourtMode"
         static let autoClean = "autoCleanShapes"
         static let halfBasketLeft = "halfBasketLeft"
+        static let halfBasketLeftLandscape = "halfBasketLeftLandscape"
     }
 
     /// The coach's pick for compact screens (iPhone, folded Duo). Use `chooseCourt(_:)`.
@@ -20,11 +21,18 @@ final class BoardSession {
     /// True on a phone with a hinge (iPhone Duo), reported by UIKit. Folded, its half court has the basket on the
     /// left so unfolding reveals the other half.
     var isFoldable = false
-    /// The coach's own pick of half-court orientation (rotate button), remembered. Nil = the device default.
+    /// A compact screen held sideways (phone landscape). The half court's orientation is chosen per posture.
+    var isLandscape = false
+    /// The coach's own picks of half-court orientation (rotate button), remembered for portrait and landscape.
+    /// Nil = the default.
     private var halfBasketLeftChoice: Bool?
-    /// Half court with the basket on the left (true) or at the top. Defaults to left on a foldable phone,
-    /// so unfolding continues the court to the right; the coach can rotate it either way.
-    var halfBasketLeft: Bool { halfBasketLeftChoice ?? isFoldable }
+    private var halfBasketLeftLandscapeChoice: Bool?
+    /// Half court with the basket on the left (true) or at the top. Defaults: held upright, left on a foldable
+    /// phone (fills its tall screen, and unfolding continues the court to the right) and top elsewhere; held
+    /// sideways, top, so the court runs the long way across the screen. The coach can rotate it either way.
+    var halfBasketLeft: Bool {
+        isLandscape ? (halfBasketLeftLandscapeChoice ?? false) : (halfBasketLeftChoice ?? isFoldable)
+    }
     /// What the board shows: large screens always show the full court; compact screens show the coach's pick.
     var courtMode: CourtMode { CourtSpace.court(expanded: isExpanded, compactChoice: compactCourt) }
     /// One drawing in full-court space, canonical (light) palette. Half court is a view of its left end.
@@ -71,6 +79,7 @@ final class BoardSession {
         compactCourt = CourtMode(rawValue: defaults.string(forKey: Keys.court) ?? "") ?? .half
         autoClean = defaults.object(forKey: Keys.autoClean) as? Bool ?? true
         halfBasketLeftChoice = defaults.object(forKey: Keys.halfBasketLeft) as? Bool
+        halfBasketLeftLandscapeChoice = defaults.object(forKey: Keys.halfBasketLeftLandscape) as? Bool
         // Recovery: the board comes back exactly as it was, before the first frame.
         if let snapshot = scratchpad.load(), let restored = try? PKDrawing(data: snapshot.drawingData) {
             drawing = restored
@@ -245,8 +254,13 @@ final class BoardSession {
     /// Turns the half court a quarter turn (basket top ↔ basket left) and remembers it.
     func rotateHalfCourt() {
         let next = !halfBasketLeft
-        halfBasketLeftChoice = next
-        UserDefaults.standard.set(next, forKey: Keys.halfBasketLeft)
+        if isLandscape {
+            halfBasketLeftLandscapeChoice = next
+            UserDefaults.standard.set(next, forKey: Keys.halfBasketLeftLandscape)
+        } else {
+            halfBasketLeftChoice = next
+            UserDefaults.standard.set(next, forKey: Keys.halfBasketLeft)
+        }
     }
 
     /// Called with the container size class on appear and on every change (unfold, fold, split view).

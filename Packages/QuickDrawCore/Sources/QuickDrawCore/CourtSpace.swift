@@ -45,9 +45,10 @@ public enum CourtSpace {
 
     /// - Half court keeps one fixed orientation (it never flips under the coach): basket at the top by default,
     ///   or basket on the left (`halfBasketLeft`) on a foldable phone, so unfolding reveals the other half.
-    /// - Full court turns to whichever orientation is bigger, with 5% hysteresis.
+    /// - Full court turns to whichever orientation is bigger, with 5% hysteresis, unless `fullRotated` decides
+    ///   (an open foldable: the half-court line always lies along the hinge).
     public static func layout(mode: CourtMode, available: CGSize, previouslyRotated: Bool,
-                              halfBasketLeft: Bool = false) -> CourtLayout {
+                              halfBasketLeft: Bool = false, fullRotated: Bool? = nil) -> CourtLayout {
         let region = region(for: mode)
         guard available.width > 0, available.height > 0 else {
             return CourtLayout(region: region, rotated: mode == .half && !halfBasketLeft, fit: 0)
@@ -59,6 +60,7 @@ public enum CourtSpace {
         case .half:
             rotated = !halfBasketLeft
         case .full:
+            if let fullRotated { rotated = fullRotated; break }
             rotated = previouslyRotated ? !(fitCanonical > fitRotated * 1.05) : fitRotated > fitCanonical * 1.05
         }
         return CourtLayout(region: region, rotated: rotated, fit: rotated ? fitRotated : fitCanonical)

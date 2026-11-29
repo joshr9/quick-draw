@@ -130,6 +130,7 @@ struct BoardScreen: View {
         .sensoryFeedback(.selection, trigger: session.halfBasketLeft)
         .sensoryFeedback(.impact(weight: .medium), trigger: clearTaps)
         .sensoryFeedback(.selection, trigger: stepTaps)
+        .onChange(of: placement, initial: true) { session.isLandscape = placement == .sideRails }
     }
 
     /// The space the court is fitted into, measured and handed to the board. Everything around it is still

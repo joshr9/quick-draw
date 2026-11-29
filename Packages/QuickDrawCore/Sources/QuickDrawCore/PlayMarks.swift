@@ -9,6 +9,8 @@ public enum MarkTag: CGFloat, CaseIterable, Sendable {
     case offense = 0.11, defense = 0.12, ball = 0.14
     case cut = 0.21, screen = 0.22, dribble = 0.23, pass = 0.24
     case digit1 = 0.31, digit2 = 0.32, digit3 = 0.33, digit4 = 0.34, digit5 = 0.35
+    /// Digits drawn for a turned board (they read upright on screen while the court is turned 90°).
+    case digit1Turned = 0.41, digit2Turned = 0.42, digit3Turned = 0.43, digit4Turned = 0.44, digit5Turned = 0.45
 
     static let syntheticStep: TimeInterval = 0.001
 
@@ -21,16 +23,20 @@ public enum MarkTag: CGFloat, CaseIterable, Sendable {
 
     public var digit: Int? {
         switch self {
-        case .digit1: 1
-        case .digit2: 2
-        case .digit3: 3
-        case .digit4: 4
-        case .digit5: 5
+        case .digit1, .digit1Turned: 1
+        case .digit2, .digit2Turned: 2
+        case .digit3, .digit3Turned: 3
+        case .digit4, .digit4Turned: 4
+        case .digit5, .digit5Turned: 5
         default: nil
         }
     }
 
-    static func digit(_ n: Int) -> MarkTag? { allCases.first { $0.digit == n } }
+    var isTurnedDigit: Bool { rawValue > 0.4 }
+
+    static func digit(_ n: Int, turned: Bool) -> MarkTag? {
+        allCases.first { $0.digit == n && $0.isTurnedDigit == turned }
+    }
 }
 
 /// The players, ball and movement lines on a board, read back from the drawing's tagged strokes.
@@ -225,7 +231,7 @@ public struct PlayMarks {
 
 /// Clean single-line digits 1–5 for numbering players, drawn as strokes so they save, undo, erase and export
 /// with the rest of the board.
-enum PlayerDigits {
+public enum PlayerDigits {
     /// Glyphs in a unit box (y down), with the vertices that stay sharp.
     private static let glyphs: [Int: (points: [CGPoint], corners: Set<Int>)] = [
         1: ([CGPoint(x: 0.22, y: 0.24), CGPoint(x: 0.6, y: 0), CGPoint(x: 0.6, y: 1)], [1]),
@@ -240,11 +246,45 @@ enum PlayerDigits {
              CGPoint(x: 0.06, y: 0.92)], [1, 2]),
     ]
 
-    static func strokes(_ n: Int, center: CGPoint, height h: CGFloat, ink: PKInk, width: CGFloat, group: Date) -> [PKStroke] {
-        guard let g = glyphs[n], let tag = MarkTag.digit(n) else { return [] }
+    /// `turned`: the board shows the court turned 90° clockwise, so the digit is drawn turned the other way to
+    /// read upright on screen.
+    static func strokes(_ n: Int, center: CGPoint, height h: CGFloat, ink: PKInk, width: CGFloat, group: Date,
+                        turned: Bool = false) -> [PKStroke] {
+        guard let g = glyphs[n], let tag = MarkTag.digit(n, turned: turned) else { return [] }
         let w = h * 0.62
-        let pts = g.points.map { CGPoint(x: center.x - w / 2 + $0.x * w, y: center.y - h / 2 + $0.y * h) }
+        let pts = g.points.map { p -> CGPoint in
+            let local = CGPoint(x: (p.x - 0.5) * w, y: (p.y - 0.5) * h)
+            // Screen = court turned +90°; undo that so the digit reads upright: (x, y) → (y, -x).
+            let q = turned ? CGPoint(x: local.y, y: -local.x) : local
+            return center + q
+        }
         return [StrokeCleanup.makeStroke(along: pts, ink: ink, width: width, creationDate: group, tag: tag,
                                          spacing: max(h / 24, 0.2), corners: g.corners)]
+    }
+}
+
+extension PlayerDigits {
+    /// Redraws any player number that isn't upright for the board as shown (`turned` = court turned 90°).
+    /// Nil when every number already reads upright.
+    public static func reoriented(_ drawing: PKDrawing, turned: Bool) -> PKDrawing? {
+        let marks = PlayMarks(drawing)
+        var replace: [Int: [PKStroke]] = [:]
+        var drop = Set<Int>()
+        for player in marks.players {
+            guard let n = player.number, let first = player.digitIndices.first,
+                  let tag = MarkTag.of(drawing.strokes[first]), tag.isTurnedDigit != turned,
+                  let ringIndex = player.strokeIndices.first else { continue }
+            let ring = drawing.strokes[ringIndex]
+            let old = drawing.strokes[first]
+            replace[first] = strokes(n, center: player.center, height: player.radius * 1.05, ink: ring.ink,
+                                     width: StrokeCleanup.width(of: old), group: ring.path.creationDate, turned: turned)
+            drop.formUnion(player.digitIndices.dropFirst())
+        }
+        guard !replace.isEmpty else { return nil }
+        var out: [PKStroke] = []
+        for (i, s) in drawing.strokes.enumerated() where !drop.contains(i) {
+            if let r = replace[i] { out += r } else { out.append(s) }
+        }
+        return PKDrawing(strokes: out)
     }
 }

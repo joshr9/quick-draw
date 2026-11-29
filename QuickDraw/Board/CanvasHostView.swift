@@ -228,6 +228,7 @@ final class CanvasHostView: UIView, PKCanvasViewDelegate {
         let before = animated && window != nil && !UIAccessibility.isReduceMotionEnabled ? inkSnapshot() : nil
         setDrawingProgrammatically(BoardTheme.light.remap(canonical, to: theme), isEdit: false)
         canvas.undoManager?.removeAllActions()
+        uprightNumbers()
         if let before {
             board.insertSubview(before, aboveSubview: canvas)
             canvas.alpha = 0
@@ -502,14 +503,24 @@ final class CanvasHostView: UIView, PKCanvasViewDelegate {
         // The court is fitted at its largest true-proportion size into the space between the controls.
         // The whole screen is drawable floor; the court is simply drawn on it.
         var available = free
+        var fullRotated: Bool?
         if splitAtHinge && mode == .full {
-            // Symmetric about the hinge: the half-court line lands on the fold, same size on each side.
-            let hinge = bounds.midX
-            let half = max(0, min(hinge - free.minX, free.maxX - hinge))
-            available = CGRect(x: hinge - half, y: free.minY, width: half * 2, height: free.height)
+            // Symmetric about the hinge: the half-court line lands on the fold, same size on each side. Held
+            // upright the fold runs across the screen, so the court stands up to keep its half-court line on it.
+            if bounds.height > bounds.width {
+                let hinge = bounds.midY
+                let half = max(0, min(hinge - free.minY, free.maxY - hinge))
+                available = CGRect(x: free.minX, y: hinge - half, width: free.width, height: half * 2)
+                fullRotated = true
+            } else {
+                let hinge = bounds.midX
+                let half = max(0, min(hinge - free.minX, free.maxX - hinge))
+                available = CGRect(x: hinge - half, y: free.minY, width: half * 2, height: free.height)
+                fullRotated = false
+            }
         }
         layout = CourtSpace.layout(mode: mode, available: available.size, previouslyRotated: layout.rotated,
-                                   halfBasketLeft: halfBasketLeft)
+                                   halfBasketLeft: halfBasketLeft, fullRotated: fullRotated)
         let fit = layout.fit
         guard fit > 0 else { return }
         let shown = layout.rotated ? CGSize(width: layout.boardSize.height, height: layout.boardSize.width) : layout.boardSize
@@ -555,6 +566,7 @@ final class CanvasHostView: UIView, PKCanvasViewDelegate {
         }
         canvas.contentSize = CGSize(width: world.width * fit, height: world.height * fit)
         canvas.contentOffset = offset
+        uprightNumbers()
 
         // Marks entirely off screen (the far half of a half-court view, beyond the screen edge).
         let visibleOnBoard = board.convert(bounds, from: self) // axis-aligned (0° or 90°)
@@ -572,6 +584,14 @@ final class CanvasHostView: UIView, PKCanvasViewDelegate {
     }
 
     // MARK: - Programmatic changes
+
+    /// Player numbers always read upright on screen, whichever way the court is turned. Not an edit and not
+    /// undoable; skipped while a stroke is being drawn (the next layout catches up).
+    private func uprightNumbers() {
+        guard !toolInUse, layout.fit > 0,
+              let fixed = PlayerDigits.reoriented(canvas.drawing, turned: layout.rotated) else { return }
+        setDrawingProgrammatically(fixed, isEdit: false)
+    }
 
     private func performUndoRedo(_ body: () -> Void) {
         dashTimer?.invalidate()
@@ -680,6 +700,7 @@ final class CanvasHostView: UIView, PKCanvasViewDelegate {
             return
         }
         cleanup.unitsPerPoint = 1 / max(layout.fit, 0.01)
+        cleanup.viewTurned = layout.rotated
         var working = PKDrawing(strokes: Array(current.strokes[..<processedCount]))
         var changed = false
         var what: [String] = []

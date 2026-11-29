@@ -167,4 +167,23 @@ private final class Board {
         let player = try #require(PlayMarks(PlayMarks.nextStep(after: b.drawing)).players.first)
         #expect(player.center.distance(to: CGPoint(x: 300, y: 300)) < 6)
     }
+
+    @Test func numbersAreRedrawnUprightWhenTheCourtTurns() throws {
+        let b = Board()
+        b.draw(circle(CGPoint(x: 200, y: 200)))
+        b.draw(dot(CGPoint(x: 200, y: 200)))
+        #expect(PlayerDigits.reoriented(b.drawing, turned: false) == nil)       // already upright
+        let turned = try #require(PlayerDigits.reoriented(b.drawing, turned: true))
+        #expect(PlayMarks(turned).players.first?.number == 1)
+        #expect(PlayerDigits.reoriented(turned, turned: true) == nil)
+        #expect(turned.strokes.count == b.drawing.strokes.count)
+    }
+
+    @Test func openFoldableCourtFollowsTheHinge() {
+        let upright = CourtSpace.layout(mode: .full, available: CGSize(width: 665, height: 697), previouslyRotated: false,
+                                        fullRotated: true)
+        #expect(upright.rotated)
+        let free = CourtSpace.layout(mode: .full, available: CGSize(width: 665, height: 697), previouslyRotated: false)
+        #expect(!free.rotated) // without the hinge rule, too close to call
+    }
 }
