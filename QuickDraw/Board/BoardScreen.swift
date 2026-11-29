@@ -152,8 +152,10 @@ struct BoardScreen: View {
             ZStack(alignment: .topTrailing) {
                 VStack(spacing: 0) {
                     // The court is centered in here, so this keeps the floor above it equal to the gap above the tray.
+                    // Nudged left: the hinge-side edge reads tighter on the device than it measures.
                     fitArea(.foldedPortrait)
-                        .padding(.horizontal, 4)
+                        .padding(.leading, 1)
+                        .padding(.trailing, 7)
                         .padding(.top, insets.top + 7)
                     tray(.horizontal)
                         .padding(.top, 6)
