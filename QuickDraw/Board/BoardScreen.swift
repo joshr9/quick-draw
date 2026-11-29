@@ -249,9 +249,11 @@ struct BoardScreen: View {
             VStack(spacing: 0) {
                 fitArea(.large)
                     .padding(.top, gap)
-                // Undo and redo are finger taps; thickness lives inside the selected marker.
+                // Thickness lives inside the selected marker; undo/redo also answer two- and three-finger taps.
                 ToolPill(axis: .horizontal) {
                     markerSlots(.horizontal)
+                    PillDivider(axis: .horizontal)
+                    historyButtons(includeClear: false, size: QD.Metrics.compactControl)
                     PillDivider(axis: .horizontal)
                     stepButtons(size: QD.Metrics.compactControl)
                     PillDivider(axis: .horizontal)
@@ -269,8 +271,8 @@ struct BoardScreen: View {
                     .padding(.top, max(insets.top, 16))
                     .padding(.bottom, max(insets.bottom, 16))
                     .padding(.leading, max(insets.leading, 8))
-                // Undo and redo are finger taps; thickness lives inside the selected marker. The markers sit in
-                // the lower third, where the thumb of the hand holding the device rests (not down in the corner).
+                // Thickness lives inside the selected marker; undo/redo also answer two- and three-finger taps.
+                // The markers sit in the lower third, where the thumb of the hand holding the device rests (not down in the corner).
                 VStack(spacing: 12) {
                     ToolPill(axis: .vertical) {
                         saveButton
@@ -278,6 +280,7 @@ struct BoardScreen: View {
                     }
                     Spacer(minLength: 12)
                     ToolPill(axis: .vertical) { VStack(spacing: 0) { stepButtons(size: QD.Metrics.compactControl) } }
+                    ToolPill(axis: .vertical) { historyButtons(includeClear: false) }
                     ToolPill(axis: .vertical) { markerSlots(.vertical, bottomUp: true) }
                     Spacer(minLength: 12).frame(maxHeight: 150)
                 }
@@ -607,15 +610,6 @@ struct BoardScreen: View {
 
     private var moreMenu: some View {
         Menu {
-            if isLarge {
-                // The board's own gestures are two- and three-finger taps; these are for anyone who prefers buttons.
-                ControlGroup {
-                    Button { session.undo(); undoTaps += 1 } label: { Label("Undo", systemImage: "arrow.uturn.backward") }
-                        .disabled(!session.canUndo)
-                    Button { session.redo(); undoTaps += 1 } label: { Label("Redo", systemImage: "arrow.uturn.forward") }
-                        .disabled(!session.canRedo)
-                }
-            }
             Section(session.activePlayName ?? "Unsaved Drawing") {
                 Button { showingPlays = true } label: { Label("Playbook", systemImage: "rectangle.on.rectangle.angled") }
                 Button { request(.newDrawing) } label: { Label("New Drawing", systemImage: "square.and.pencil") }

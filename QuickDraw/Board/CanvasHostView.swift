@@ -207,8 +207,68 @@ final class CanvasHostView: UIView, PKCanvasViewDelegate {
         addInteraction(UIPencilInteraction(delegate: self))
     }
 
+    /// While the eraser is in hand, a soft ring under the finger or Pencil shows where it's rubbing.
+    private lazy var eraserRing: UIView = {
+        let d: CGFloat = 26
+        let v = UIView(frame: CGRect(x: 0, y: 0, width: d, height: d))
+        v.layer.cornerRadius = d / 2
+        v.layer.borderWidth = 1.5
+        v.isUserInteractionEnabled = false
+        v.alpha = 0
+        addSubview(v)
+        return v
+    }()
+
+    private func moveEraserRing(to point: CGPoint?) {
+        guard canvas.tool is PKEraserTool, let point else {
+            if eraserRing.alpha > 0 { UIView.animate(withDuration: 0.15) { self.eraserRing.alpha = 0 } }
+            return
+        }
+        let ink = theme == .dark ? UIColor.white : UIColor.black
+        eraserRing.layer.borderColor = ink.withAlphaComponent(0.55).cgColor
+        eraserRing.backgroundColor = ink.withAlphaComponent(0.08)
+        bringSubviewToFront(eraserRing)
+        eraserRing.center = convert(point, from: nil)
+        if eraserRing.alpha < 1 { UIView.animate(withDuration: 0.1) { self.eraserRing.alpha = 1 } }
+    }
+
+    /// Erased ink doesn't just vanish: it fades and shrinks away where it was.
+    private func animateRemoval(from old: PKDrawing, to new: PKDrawing) {
+        guard window != nil, !UIAccessibility.isReduceMotionEnabled, layout.fit > 0 else { return }
+        func key(_ s: PKStroke) -> String {
+            let p = s.path.first?.location ?? .zero
+            return "\(s.path.creationDate.timeIntervalSinceReferenceDate)-\(s.path.count)-\(p.x)-\(p.y)"
+        }
+        var remaining: [String: Int] = [:]
+        for s in new.strokes { remaining[key(s), default: 0] += 1 }
+        var removed: [PKStroke] = []
+        for s in old.strokes {
+            let k = key(s)
+            if let n = remaining[k], n > 0 { remaining[k] = n - 1 } else { removed.append(s) }
+        }
+        guard !removed.isEmpty else { return }
+        let gone = PKDrawing(strokes: removed)
+        let bounds = gone.bounds.insetBy(dx: -4, dy: -4)
+        guard !bounds.isNull, bounds.width > 0 else { return }
+        let fit = layout.fit, o = canvas.contentOffset
+        var image = UIImage()
+        UITraitCollection(userInterfaceStyle: .light).performAsCurrent {
+            image = gone.image(from: bounds, scale: fit * (window?.screen.scale ?? 3))
+        }
+        let view = UIImageView(image: image)
+        view.frame = CGRect(x: bounds.minX * fit - o.x, y: bounds.minY * fit - o.y,
+                            width: bounds.width * fit, height: bounds.height * fit)
+        view.isUserInteractionEnabled = false
+        board.insertSubview(view, aboveSubview: canvas)
+        UIView.animate(withDuration: 0.3, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) {
+            view.alpha = 0
+            view.transform = CGAffineTransform(scaleX: 0.92, y: 0.92)
+        } completion: { _ in view.removeFromSuperview() }
+    }
+
     /// Follows the pen so a floating control can step aside while ink passes near it. `nil` = lifted.
     private func penMoved(to point: CGPoint?) {
+        moveEraserRing(to: point)
         let near: Bool
         if let point, !floatingControlRectInWindow.isEmpty {
             near = floatingControlRectInWindow.insetBy(dx: -56, dy: -56).contains(point)
@@ -712,9 +772,11 @@ final class CanvasHostView: UIView, PKCanvasViewDelegate {
             dashTimer?.invalidate()
             cleanup.reset()
             processedCount = drawing.strokes.count
-            if canvas.tool is PKEraserTool,
-               let expanded = DrawingUtilities.expandGroupErase(old: previous, new: drawing) {
-                pendingGroupErase = expanded
+            if canvas.tool is PKEraserTool, um?.isUndoing != true, um?.isRedoing != true {
+                animateRemoval(from: previous, to: drawing)
+                if let expanded = DrawingUtilities.expandGroupErase(old: previous, new: drawing) {
+                    pendingGroupErase = expanded
+                }
             }
         }
         scheduleIdlePass()
@@ -732,6 +794,7 @@ final class CanvasHostView: UIView, PKCanvasViewDelegate {
         guard !toolInUse else { return }
         if let erased = pendingGroupErase {
             pendingGroupErase = nil
+            animateRemoval(from: canvas.drawing, to: erased)
             replaceDrawing(with: erased, actionName: "Erase")
             return
         }
