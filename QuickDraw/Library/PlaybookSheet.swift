@@ -128,7 +128,7 @@ struct PlaybookSheet: View {
 
     private func duplicate(_ play: Play) {
         let copy = Play(name: PlayNaming.duplicateName(of: play.name), courtType: play.courtType,
-                        drawingData: play.drawingData, thumbnailPNG: play.thumbnailPNG)
+                        steps: play.steps, thumbnailPNG: play.thumbnailPNG)
         context.insert(copy)
         try? context.save()
         duplicated += 1
@@ -171,6 +171,19 @@ struct PlayCard: View {
                     .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
                         .strokeBorder(isOnBoard ? QD.accent : QD.hairline, lineWidth: isOnBoard ? 2 : 0.75))
                     .shadow(color: .black.opacity(0.1), radius: 8, y: 3)
+                    .overlay(alignment: .bottomTrailing) {
+                        let steps = play.stepCount
+                        if steps > 1 {
+                            Label("\(steps) steps", systemImage: "square.stack")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(QD.textPrimary)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3)
+                                .background(Capsule().fill(QD.elevated))
+                                .overlay(Capsule().strokeBorder(QD.hairline, lineWidth: 0.5))
+                                .padding(8)
+                        }
+                    }
                     .overlay(alignment: .topLeading) {
                         if isOnBoard {
                             Text("On Board")
@@ -198,7 +211,7 @@ struct PlayCard: View {
         }
         .buttonStyle(PressableStyle())
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(play.name + (isOnBoard ? ", on board" : ""))
+        .accessibilityLabel(play.name + (play.stepCount > 1 ? ", \(play.stepCount) steps" : "") + (isOnBoard ? ", on board" : ""))
         .accessibilityHint("Opens this play. Touch and hold for more options.")
     }
 }

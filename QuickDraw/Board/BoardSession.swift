@@ -28,7 +28,18 @@ final class BoardSession {
     /// What the board shows: large screens always show the full court; compact screens show the coach's pick.
     var courtMode: CourtMode { CourtSpace.court(expanded: isExpanded, compactChoice: compactCourt) }
     /// One drawing in full-court space, canonical (light) palette. Half court is a view of its left end.
+    /// This is the step on the board; `steps` holds the others.
     var drawing = PKDrawing()
+    /// The play step by step. The entry at `currentStep` is refreshed from `drawing` whenever it's needed.
+    private(set) var steps: [PKDrawing] = [PKDrawing()]
+    private(set) var currentStep = 0
+    var stepCount: Int { steps.count }
+    /// Every step, with the board's current state in its place.
+    var allSteps: [PKDrawing] {
+        var s = steps
+        s[currentStep] = drawing
+        return s
+    }
     var color: InkColor = .orange
     var penWidth: PenWidth = .medium
     var erasing = false
@@ -63,6 +74,11 @@ final class BoardSession {
         // Recovery: the board comes back exactly as it was, before the first frame.
         if let snapshot = scratchpad.load(), let restored = try? PKDrawing(data: snapshot.drawingData) {
             drawing = restored
+            if let saved = snapshot.steps, saved.count > 1 {
+                steps = saved.map { (try? PKDrawing(data: $0)) ?? PKDrawing() }
+                currentStep = min(max(snapshot.state.stepIndex ?? 0, 0), steps.count - 1)
+            }
+            steps[currentStep] = restored
             activePlayID = snapshot.state.activePlayID
             activePlayName = snapshot.state.activePlayName
             isDirty = snapshot.state.isDirty
@@ -93,21 +109,23 @@ final class BoardSession {
     private func writeScratchpad() {
         autosave = nil
         let data = drawing.dataRepresentation()
-        let dirty = activePlayID == nil ? !drawing.strokes.isEmpty : editedSinceSave
+        let dirty = activePlayID == nil ? (steps.count > 1 || !drawing.strokes.isEmpty) : editedSinceSave
         if dirty != isDirty { isDirty = dirty }
-        let state = ScratchpadState(activePlayID: activePlayID, activePlayName: activePlayName, isDirty: dirty)
-        try? scratchpad.save(state: state, drawingData: data)
+        let state = ScratchpadState(activePlayID: activePlayID, activePlayName: activePlayName, isDirty: dirty,
+                                    stepIndex: currentStep)
+        let all = allSteps
+        try? scratchpad.save(state: state, drawingData: data, steps: all.count > 1 ? all.map { $0.dataRepresentation() } : nil)
     }
 
     /// Saves the board: updates the active play in place, or creates a new one named `name`.
     /// `asNew` forces a new play even when one is active ("Save as New Play").
     @discardableResult
     func save(in context: ModelContext, name: String? = nil, asNew: Bool = false) throws -> Play {
-        let data = drawing.dataRepresentation()
-        let thumbnail = PlayThumbnail.png(for: drawing)
+        let all = allSteps
+        let thumbnail = PlayThumbnail.png(for: all[0])
         let play: Play
         if !asNew, let existing = activePlay(in: context) {
-            existing.drawingData = data
+            existing.setSteps(all)
             existing.thumbnailPNG = thumbnail
             existing.courtTypeRaw = courtMode.rawValue
             existing.modifiedAt = Date()
@@ -115,7 +133,7 @@ final class BoardSession {
         } else {
             let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             play = Play(name: trimmed.isEmpty ? PlayNaming.defaultName(for: Date()) : trimmed,
-                        courtType: courtMode, drawingData: data, thumbnailPNG: thumbnail)
+                        courtType: courtMode, steps: all, thumbnailPNG: thumbnail)
             context.insert(play)
         }
         try context.save()
@@ -132,8 +150,10 @@ final class BoardSession {
         activePlayName = play.name
         editedSinceSave = false
         if !isExpanded { chooseCourt(play.courtType) }
-        host?.load(canonical: play.drawing)
-        drawing = play.drawing
+        steps = play.steps
+        currentStep = 0
+        host?.load(canonical: steps[0])
+        drawing = steps[0]
         flushScratchpad()
     }
 
@@ -143,8 +163,46 @@ final class BoardSession {
         activePlayName = nil
         editedSinceSave = false
         scratchpad.clear()
+        steps = [PKDrawing()]
+        currentStep = 0
         host?.load(canonical: PKDrawing())
         drawing = PKDrawing()
+        flushScratchpad()
+    }
+
+    // MARK: Steps
+
+    /// Shows another step of the play.
+    func goToStep(_ index: Int) {
+        guard index != currentStep, steps.indices.contains(index) else { return }
+        steps[currentStep] = drawing
+        currentStep = index
+        drawing = steps[index]
+        host?.load(canonical: drawing, animated: true)
+        flushScratchpad()
+    }
+
+    /// Adds the next step after this one: same players, numbers and ball, each player moved to where their line
+    /// ended, and the lines cleared for the next action.
+    func addStep() {
+        steps[currentStep] = drawing
+        let next = PlayMarks.nextStep(after: drawing)
+        steps.insert(next, at: currentStep + 1)
+        currentStep += 1
+        drawing = next
+        editedSinceSave = true
+        host?.load(canonical: next, animated: true)
+        flushScratchpad()
+    }
+
+    /// Removes the step on the board (never the last one left).
+    func deleteCurrentStep() {
+        guard steps.count > 1 else { return }
+        steps.remove(at: currentStep)
+        currentStep = min(currentStep, steps.count - 1)
+        drawing = steps[currentStep]
+        editedSinceSave = true
+        host?.load(canonical: drawing, animated: true)
         flushScratchpad()
     }
 

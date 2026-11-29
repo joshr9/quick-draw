@@ -223,9 +223,19 @@ final class CanvasHostView: UIView, PKCanvasViewDelegate {
     required init?(coder: NSCoder) { fatalError() }
 
     /// Replaces the drawing (e.g. opening a play). `canonical` is in the light palette.
-    func load(canonical: PKDrawing) {
+    /// `animated`: a quick cross-fade of the ink (moving between steps of a play); the court stays still.
+    func load(canonical: PKDrawing, animated: Bool = false) {
+        let before = animated && window != nil && !UIAccessibility.isReduceMotionEnabled ? inkSnapshot() : nil
         setDrawingProgrammatically(BoardTheme.light.remap(canonical, to: theme), isEdit: false)
         canvas.undoManager?.removeAllActions()
+        if let before {
+            board.insertSubview(before, aboveSubview: canvas)
+            canvas.alpha = 0
+            UIView.animate(withDuration: 0.28, delay: 0, options: [.allowUserInteraction, .curveEaseInOut]) {
+                before.alpha = 0
+                self.canvas.alpha = 1
+            } completion: { _ in before.removeFromSuperview() }
+        }
     }
 
     func setTool(_ tool: PKTool) { canvas.tool = tool }

@@ -18,7 +18,7 @@ enum QDTips {
 
 struct PlayersTip: Tip {
     var title: Text { Text("Draw your players") }
-    var message: Text? { Text("Draw a small O or X and it snaps to a clean player marker.") }
+    var message: Text? { Text("Draw a small O or X and it snaps to a clean marker. Tap inside an O to number it, just outside to give it the ball.") }
     var image: Image? { Image(systemName: "person.2") }
 }
 
@@ -37,5 +37,14 @@ struct TuckMenuTip: Tip {
     var image: Image? { Image(systemName: "arrow.right.to.line") }
     var rules: [Rule] {
         #Rule(QDTips.drew) { $0.donations.count >= 2 }
+    }
+}
+
+struct StepsTip: Tip {
+    var title: Text { Text("Run the play") }
+    var message: Text? { Text("Tap + for the next step. Players move to the end of their lines and the lines clear, ready for the next action.") }
+    var image: Image? { Image(systemName: "square.stack") }
+    var rules: [Rule] {
+        #Rule(QDTips.drew) { $0.donations.count >= 10 }
     }
 }

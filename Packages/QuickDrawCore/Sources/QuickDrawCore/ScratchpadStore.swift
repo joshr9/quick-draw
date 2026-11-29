@@ -8,14 +8,17 @@ public struct ScratchpadState: Codable, Equatable, Sendable {
     public var activePlayName: String?
     /// True when the board has edits the active play doesn't have (or any strokes, for an unsaved drawing).
     public var isDirty: Bool
+    /// Which step of the play is on the board (nil = the first, or a file from before steps existed).
+    public var stepIndex: Int?
     public var version: Int
 
     public static let currentVersion = 1
 
-    public init(activePlayID: UUID? = nil, activePlayName: String? = nil, isDirty: Bool = false) {
+    public init(activePlayID: UUID? = nil, activePlayName: String? = nil, isDirty: Bool = false, stepIndex: Int? = nil) {
         self.activePlayID = activePlayID
         self.activePlayName = activePlayName
         self.isDirty = isDirty
+        self.stepIndex = stepIndex
         self.version = Self.currentVersion
     }
 }
@@ -25,6 +28,7 @@ public struct ScratchpadState: Codable, Equatable, Sendable {
 ///
 ///     <directory>/drawing.pkdrawing   PKDrawing.dataRepresentation(), full-court space, light palette
 ///     <directory>/state.json          ScratchpadState
+///     <directory>/steps.plist         every step's drawing data, only for a play with more than one step
 ///
 /// Each file is written atomically (temp file + rename), drawing first. A kill between the two writes leaves the
 /// new drawing with the previous state, which is still a consistent board.
@@ -43,10 +47,13 @@ public struct ScratchpadStore: Sendable {
 
     private var drawingURL: URL { directory.appendingPathComponent("drawing.pkdrawing") }
     private var stateURL: URL { directory.appendingPathComponent("state.json") }
+    private var stepsURL: URL { directory.appendingPathComponent("steps.plist") }
 
     public struct Snapshot: Equatable, Sendable {
         public var state: ScratchpadState
         public var drawingData: Data
+        /// Every step (the current one may be older than `drawingData`, which wins). Nil for a single step.
+        public var steps: [Data]?
     }
 
     /// The last saved board, or nil if there is none (first launch, after "New Drawing", or unreadable files).
@@ -54,12 +61,18 @@ public struct ScratchpadStore: Sendable {
         guard let drawingData = try? Data(contentsOf: drawingURL) else { return nil }
         let state = (try? Data(contentsOf: stateURL)).flatMap { try? JSONDecoder().decode(ScratchpadState.self, from: $0) }
             ?? ScratchpadState(isDirty: !drawingData.isEmpty)
-        return Snapshot(state: state, drawingData: drawingData)
+        let steps = (try? Data(contentsOf: stepsURL)).flatMap { try? PropertyListDecoder().decode([Data].self, from: $0) }
+        return Snapshot(state: state, drawingData: drawingData, steps: steps)
     }
 
-    public func save(state: ScratchpadState, drawingData: Data) throws {
+    public func save(state: ScratchpadState, drawingData: Data, steps: [Data]? = nil) throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try drawingData.write(to: drawingURL, options: .atomic)
+        if let steps, steps.count > 1 {
+            try PropertyListEncoder().encode(steps).write(to: stepsURL, options: .atomic)
+        } else {
+            try? FileManager.default.removeItem(at: stepsURL)
+        }
         try JSONEncoder().encode(state).write(to: stateURL, options: .atomic)
     }
 
@@ -67,6 +80,7 @@ public struct ScratchpadStore: Sendable {
     public func clear() {
         try? FileManager.default.removeItem(at: drawingURL)
         try? FileManager.default.removeItem(at: stateURL)
+        try? FileManager.default.removeItem(at: stepsURL)
     }
 }
 

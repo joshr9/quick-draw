@@ -35,6 +35,12 @@ public final class StrokeCleanup {
         let newPts = Self.points(new, spacing: 1.5 * u)
         let prev = strokes.count >= 2 ? strokes[strokes.count - 2] : nil
 
+        // A tap: inside a player numbers them, just outside gives them the ball.
+        if let tapped = tap(newPts, ink: new.ink, in: drawing) {
+            pendingDashes = 0
+            return tapped
+        }
+
         // X: two short crossing strokes. Checked before dashes (each half of an X looks like a dash).
         if pendingDashes <= 1, let prev, let x = makePlayerX(first: prev, second: new) {
             strokes.removeLast(2)
@@ -42,6 +48,14 @@ public final class StrokeCleanup {
             pendingDashes = 0
             var d = drawing; d.strokes = strokes
             return .replace(d, "player X")
+        }
+
+        // Screen: a line, then a short bar across its end. Checked before dashes (the bar looks like one).
+        if pendingDashes == 0, let prev, let screen = makeScreen(shaft: prev, bar: new, barPts: newPts, in: strokes) {
+            strokes.removeLast(2)
+            strokes.append(screen)
+            var d = drawing; d.strokes = strokes
+            return .replace(d, "screen")
         }
 
         if isDashShaped(newPts) {
@@ -84,6 +98,11 @@ public final class StrokeCleanup {
             strokes[strokes.count - 1] = o
             var d = drawing; d.strokes = strokes
             return .replace(d, (changed + ["player O"]).joined(separator: " + "))
+        }
+        if let z = makeDribble(newPts, ink: new.ink, width: Self.width(of: new)) {
+            strokes[strokes.count - 1] = z
+            var d = drawing; d.strokes = strokes
+            return .replace(d, (changed + ["dribble"]).joined(separator: " + "))
         }
         if let i = shaftIndex {
             let head = strokes[strokes.count - 1]
@@ -151,7 +170,7 @@ public final class StrokeCleanup {
         let groupID = Date()
         let width = dashes.map(Self.width(of:)).max() ?? 5
         return Self.dashSegments(along: path).map {
-            Self.makeStroke(along: $0, ink: first.ink, width: width, creationDate: groupID)
+            Self.makeStroke(along: $0, ink: first.ink, width: width, creationDate: groupID, tag: .pass)
         }
     }
 
@@ -163,7 +182,7 @@ public final class StrokeCleanup {
         let dir = (tip - back).normalized
         let (b1, b2) = barbs(tip: tip, dir: dir, width: Self.width(of: dashes[0]))
         return Self.makeStroke(along: [], ink: dashes[0].ink, width: Self.width(of: dashes[0]),
-                               head: [b1, tip, b2], creationDate: groupID)
+                               head: [b1, tip, b2], creationDate: groupID, tag: .pass)
     }
 
     private func barbs(tip: CGPoint, dir: CGPoint, width w: CGFloat) -> (CGPoint, CGPoint) {
@@ -214,7 +233,28 @@ public final class StrokeCleanup {
         let dir = straight ? (tip - s.first!).normalized : (tip - back).normalized
         let w = Self.width(of: shaft)
         let (b1, b2) = barbs(tip: tip, dir: dir, width: w)
-        return Self.makeStroke(along: path, ink: shaft.ink, width: w, head: [tip, b1, tip, b2])
+        if MarkTag.of(shaft) == .dribble {
+            // A clean dribble keeps its exact zigzag; the head is added on to it.
+            return Self.appendingHead([tip, b1, tip, b2], to: shaft)
+        }
+        return Self.makeStroke(along: path, ink: shaft.ink, width: w, head: [tip, b1, tip, b2], tag: .cut)
+    }
+
+    /// The same stroke with extra sharp points on the end (an arrowhead on a dribble).
+    static func appendingHead(_ head: [CGPoint], to stroke: PKStroke) -> PKStroke {
+        var cps = Array(stroke.path)
+        guard let last = cps.last else { return stroke }
+        var t = last.timeOffset
+        for p in head {
+            for _ in 0..<3 {
+                t += MarkTag.syntheticStep
+                cps.append(PKStrokePoint(location: p.applying(stroke.transform.inverted()), timeOffset: t, size: last.size,
+                                         opacity: 1, force: 1, azimuth: last.azimuth, altitude: last.altitude))
+            }
+        }
+        var s = stroke
+        s.path = PKStrokePath(controlPoints: cps, creationDate: stroke.path.creationDate)
+        return s
     }
 
     // MARK: - Players
@@ -252,7 +292,7 @@ public final class StrokeCleanup {
             let t = CGFloat(i) / 48 * 2 * .pi - .pi / 2
             return CGPoint(x: c.x + r * cos(t), y: c.y + r * sin(t))
         }
-        return Self.makeStroke(along: ring, ink: ink, width: playerWidth(width), closed: true)
+        return Self.makeStroke(along: ring, ink: ink, width: playerWidth(width), closed: true, tag: .offense)
     }
 
     /// Two short, nearly straight strokes that cross: a defensive player.
@@ -309,8 +349,10 @@ public final class StrokeCleanup {
         let h = Self.playerSizePoints * unitsPerPoint / 2 * 0.85
         let group = Date()
         return [
-            Self.makeStroke(along: [hit + CGPoint(x: -h, y: -h), hit + CGPoint(x: h, y: h)], ink: ink, width: w, creationDate: group),
-            Self.makeStroke(along: [hit + CGPoint(x: h, y: -h), hit + CGPoint(x: -h, y: h)], ink: ink, width: w, creationDate: group),
+            Self.makeStroke(along: [hit + CGPoint(x: -h, y: -h), hit + CGPoint(x: h, y: h)], ink: ink, width: w,
+                            creationDate: group, tag: .defense),
+            Self.makeStroke(along: [hit + CGPoint(x: h, y: -h), hit + CGPoint(x: -h, y: h)], ink: ink, width: w,
+                            creationDate: group, tag: .defense),
         ]
     }
 
@@ -325,6 +367,145 @@ public final class StrokeCleanup {
         guard chord > 0 else { return false }
         let dev = pts.map { $0.distanceToLine(a, b) }.max() ?? 0
         return dev <= max(6 * unitsPerPoint, tolerance * chord)
+    }
+
+    // MARK: - Screens and dribbles
+
+    /// A line followed by a short, roughly straight bar across its end, centered on it: a screen (⊥).
+    private func makeScreen(shaft: PKStroke, bar: PKStroke, barPts: [CGPoint], in strokes: [PKStroke]) -> PKStroke? {
+        let u = unitsPerPoint
+        guard MarkTag.of(shaft) == nil, strokes.count >= 2,
+              Self.groupRange(endingAt: strokes.count - 2, in: strokes).count == 1,
+              bar.path.creationDate.timeIntervalSince(shaft.path.creationDate) < 4 else { return nil }
+        var s = Self.points(shaft, spacing: 1.5 * u)
+        let shaftLen = Self.length(s)
+        guard s.count >= 2, shaftLen >= 30 * u else { return nil }
+        let b = Self.trimHooks(barPts)
+        guard let ba = b.first, let bb = b.last else { return nil }
+        let barLen = ba.distance(to: bb)
+        guard barLen >= 8 * u, barLen <= 60 * u, barLen <= 0.8 * shaftLen,
+              isNearlyStraight(b, tolerance: 0.18) else { return nil }
+        let barMid = (ba + bb) * 0.5
+        if s.first!.distance(to: barMid) < s.last!.distance(to: barMid) { s.reverse() }
+        let tip = s.last!
+        // The bar sits on the end of the line and straddles it (a dash starting there would not).
+        guard tip.distanceToLine(ba, bb) <= 14 * u else { return nil }
+        let along = (tip - ba).dot((bb - ba).normalized) / barLen
+        guard abs(along - 0.5) <= 0.32 else { return nil }
+        let back = Self.point(s, arcLengthFromEnd: min(25 * u, shaftLen * 0.3))
+        let dir = (tip - back).normalized
+        let angle = dir.angle(to: bb - ba)
+        guard angle > .pi * 55 / 180, angle < .pi * 125 / 180 else { return nil }
+
+        let straight = isNearlyStraight(s, tolerance: 0.08)
+        let path = straight ? [s.first!, tip] : s
+        let lineDir = straight ? (tip - s.first!).normalized : dir
+        let w = Self.width(of: shaft)
+        let half = max(26, 5.5 * w) * 0.6
+        let n = CGPoint(x: -lineDir.y, y: lineDir.x)
+        return Self.makeStroke(along: path, ink: shaft.ink, width: w, head: [tip + n * half, tip - n * half], tag: .screen)
+    }
+
+    /// A zigzag (or tight squiggle) drawn in one go: a dribble. Becomes an even zigzag along the same path, ending
+    /// in a short straight run so an arrowhead drawn next sits true.
+    private func makeDribble(_ pts: [CGPoint], ink: PKInk, width: CGFloat) -> PKStroke? {
+        let u = unitsPerPoint
+        guard pts.count >= 12, Self.length(pts) >= 60 * u else { return nil }
+        let idx = Self.simplify(pts, epsilon: 2.5 * u)
+        let corners = idx.map { pts[$0] }
+        guard corners.count >= 6 else { return nil }               // 4+ turns
+        // Turns alternate left, right, left…
+        var signs: [CGFloat] = []
+        for i in 1..<(corners.count - 1) {
+            let a = corners[i] - corners[i - 1], b = corners[i + 1] - corners[i]
+            signs.append(a.x * b.y - a.y * b.x)
+        }
+        let flips = zip(signs, signs.dropFirst()).filter { $0.0 * $0.1 < 0 }.count
+        guard CGFloat(flips) >= 0.75 * CGFloat(signs.count - 1) else { return nil }
+        // Tight: short legs (a wide, lazy wave is a curved cut, not a dribble).
+        let legs = zip(corners, corners.dropFirst()).map { $0.0.distance(to: $0.1) }
+        let meanLeg = legs.reduce(0, +) / CGFloat(legs.count)
+        guard meanLeg >= 4 * u, meanLeg <= 45 * u else { return nil }
+        // The centerline: midpoints of the legs, from the start to the end.
+        let mids = zip(corners, corners.dropFirst()).map { ($0.0 + $0.1) * 0.5 }
+        let center = Self.smooth([pts.first!] + mids.dropFirst().dropLast() + [pts.last!], spacing: 10 * u)
+        let total = Self.length(center)
+        guard total >= 45 * u, total >= 1.6 * meanLeg * 2 else { return nil }
+
+        // Even zigzag: half-wave 9 pt, amplitude 5 pt, then a straight 26 pt run to the end.
+        let half = 9 * u, amp = 5 * u, tail = min(26 * u, total * 0.35)
+        let dense = Self.resample(center, spacing: u)
+        var arc: [CGFloat] = [0]
+        for (a, b) in zip(dense, dense.dropFirst()) { arc.append(arc.last! + a.distance(to: b)) }
+        func at(_ d: CGFloat) -> (CGPoint, CGPoint) {
+            let i = min(max(arc.firstIndex(where: { $0 >= d }) ?? dense.count - 1, 1), dense.count - 1)
+            let dir = (dense[i] - dense[i - 1]).normalized
+            return (dense[i], CGPoint(x: -dir.y, y: dir.x))
+        }
+        let zigEnd = total - tail
+        var out: [CGPoint] = [dense[0]]
+        var d = half / 2, side: CGFloat = 1
+        while d < zigEnd - half / 2 {
+            let (p, n) = at(d)
+            out.append(p + n * (amp * side))
+            side = -side
+            d += half
+        }
+        out.append(at(zigEnd).0)
+        out.append(dense.last!)
+        guard out.count >= 5 else { return nil }
+        return Self.makeStroke(along: out, ink: ink, width: width, tag: .dribble, spacing: 2 * u,
+                               corners: Set(1..<(out.count - 1)))
+    }
+
+    // MARK: - Taps: player numbers and the ball
+
+    /// A tap (a dot) inside a clean O cycles its number 1…5 → none; a tap just outside one puts the ball there
+    /// (the ball moves if it was elsewhere).
+    private func tap(_ pts: [CGPoint], ink: PKInk, in drawing: PKDrawing) -> Outcome? {
+        let u = unitsPerPoint
+        guard !pts.isEmpty else { return nil }
+        let box = Self.bounds(pts)
+        guard max(box.width, box.height) <= 6 * u, Self.length(pts) <= 8 * u else { return nil }
+        let p = CGPoint(x: box.midX, y: box.midY)
+        var strokes = drawing.strokes
+        strokes.removeLast() // the dot itself
+        let marks = PlayMarks(PKDrawing(strokes: strokes))
+        guard let player = marks.players.filter({ $0.side == .offense })
+                .min(by: { $0.center.distance(to: p) < $1.center.distance(to: p) }),
+              player.center.distance(to: p) <= player.radius * 2.4 else { return nil }
+        let ring = strokes[player.strokeIndices[0]]
+        if player.center.distance(to: p) <= player.radius * 0.85 {
+            // Number: next digit, or none after 5.
+            let next = (player.number ?? 0) + 1
+            let digitIndices = Set(player.digitIndices)
+            strokes = strokes.enumerated().filter { !digitIndices.contains($0.offset) }.map(\.element)
+            if next <= 5 {
+                strokes += PlayerDigits.strokes(next, center: player.center, height: player.radius * 1.05,
+                                                ink: ring.ink, width: Self.width(of: ring) * 0.8,
+                                                group: ring.path.creationDate)
+            }
+            return .replace(PKDrawing(strokes: strokes), next <= 5 ? "player number" : "player number cleared")
+        }
+        // Ball: one per board; it sits just outside the player, on the side that was tapped.
+        let ballIndices = Set(marks.balls.flatMap(\.strokeIndices))
+        strokes = strokes.enumerated().filter { !ballIndices.contains($0.offset) }.map(\.element)
+        let dir = (p - player.center).normalized
+        let rb = max(player.radius * 0.3, 2 * u)
+        let c = player.center + (dir == .zero ? CGPoint(x: 0.7, y: -0.7) : dir) * (player.radius + rb * 1.6)
+        strokes.append(Self.ball(at: c, radius: rb, ink: ink))
+        return .replace(PKDrawing(strokes: strokes), "ball")
+    }
+
+    /// A filled dot: a tiny ring drawn with a line as wide as the dot.
+    static func ball(at c: CGPoint, radius rb: CGFloat, ink: PKInk, group: Date = Date()) -> PKStroke {
+        let r = rb / 2
+        let ring = (0...16).map { i -> CGPoint in
+            let t = CGFloat(i) / 16 * 2 * .pi
+            return CGPoint(x: c.x + r * cos(t), y: c.y + r * sin(t))
+        }
+        return makeStroke(along: ring, ink: ink, width: rb * 1.05, closed: true, creationDate: group, tag: .ball,
+                          spacing: max(r / 4, 0.3))
     }
 
     // MARK: - Geometry helpers
@@ -452,18 +633,34 @@ public final class StrokeCleanup {
     }
 
     /// PKStrokePath is a uniform cubic B-spline, so ends and corner points are tripled to keep them sharp.
+    /// `tag` marks what the stroke is (see `MarkTag`), so later passes (ball, numbers, steps) can find it.
+    /// `corners`: path indices kept sharp (tripled) when `path` is a polyline whose vertices matter.
     static func makeStroke(along path: [CGPoint], ink: PKInk, width: CGFloat,
-                           head: [CGPoint] = [], closed: Bool = false, creationDate: Date = Date()) -> PKStroke {
+                           head: [CGPoint] = [], closed: Bool = false, creationDate: Date = Date(),
+                           tag: MarkTag? = nil, spacing: CGFloat = 4, corners: Set<Int>? = nil) -> PKStroke {
         var cps: [PKStrokePoint] = []
         var t: TimeInterval = 0
+        let azimuth = tag?.rawValue ?? 0
         func add(_ p: CGPoint, times: Int = 1) {
             for _ in 0..<times {
                 cps.append(PKStrokePoint(location: p, timeOffset: t, size: CGSize(width: width, height: width),
-                                         opacity: 1, force: 1, azimuth: 0, altitude: .pi / 2))
-                t += 0.001
+                                         opacity: 1, force: 1, azimuth: azimuth, altitude: .pi / 2))
+                t += MarkTag.syntheticStep
             }
         }
-        let samples = resample(path, spacing: 4)
+        if let corners, path.count >= 2 {
+            // Segment by segment, so every vertex is hit exactly; listed corners stay sharp.
+            for i in 0..<(path.count - 1) {
+                let a = path[i], b = path[i + 1]
+                add(a, times: (i == 0 || corners.contains(i)) ? 3 : 1)
+                let n = max(1, Int((a.distance(to: b) / spacing).rounded(.up)))
+                for k in 1..<n { add(a + (b - a) * (CGFloat(k) / CGFloat(n))) }
+            }
+            add(path[path.count - 1], times: 3)
+            for p in head { add(p, times: 3) }
+            return PKStroke(ink: ink, path: PKStrokePath(controlPoints: cps, creationDate: creationDate))
+        }
+        let samples = resample(path, spacing: spacing)
         if closed {
             // A ring: wrap the B-spline around so there is no seam or flat spot.
             for p in samples + samples.prefix(3) { add(p) }

@@ -2,10 +2,10 @@ import LinkPresentation
 import SwiftUI
 import UIKit
 
-/// A play image ready to share (identifiable so it can drive `.sheet(item:)`).
+/// Play images ready to share, one per step (identifiable so it can drive `.sheet(item:)`).
 struct ShareItem: Identifiable {
     let id = UUID()
-    let image: UIImage
+    let images: [UIImage]
     let title: String
 }
 
@@ -15,29 +15,34 @@ struct ShareSheet: UIViewControllerRepresentable {
     let item: ShareItem
 
     func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: [PlayImageSource(item: item)], applicationActivities: nil)
+        UIActivityViewController(activityItems: item.images.map { PlayImageSource(image: $0, title: item.title) },
+                                 applicationActivities: nil)
     }
 
     func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }
 
 private final class PlayImageSource: NSObject, UIActivityItemSource {
-    let item: ShareItem
-    init(item: ShareItem) { self.item = item }
+    let image: UIImage
+    let title: String
+    init(image: UIImage, title: String) {
+        self.image = image
+        self.title = title
+    }
 
-    func activityViewControllerPlaceholderItem(_ controller: UIActivityViewController) -> Any { item.image }
+    func activityViewControllerPlaceholderItem(_ controller: UIActivityViewController) -> Any { image }
 
     func activityViewController(_ controller: UIActivityViewController,
-                                itemForActivityType activityType: UIActivity.ActivityType?) -> Any? { item.image }
+                                itemForActivityType activityType: UIActivity.ActivityType?) -> Any? { image }
 
     func activityViewController(_ controller: UIActivityViewController,
-                                subjectForActivityType activityType: UIActivity.ActivityType?) -> String { item.title }
+                                subjectForActivityType activityType: UIActivity.ActivityType?) -> String { title }
 
     func activityViewControllerLinkMetadata(_ controller: UIActivityViewController) -> LPLinkMetadata? {
         let metadata = LPLinkMetadata()
-        metadata.title = item.title
-        metadata.imageProvider = NSItemProvider(object: item.image)
-        metadata.iconProvider = NSItemProvider(object: item.image)
+        metadata.title = title
+        metadata.imageProvider = NSItemProvider(object: image)
+        metadata.iconProvider = NSItemProvider(object: image)
         return metadata
     }
 }

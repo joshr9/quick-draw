@@ -34,12 +34,21 @@ struct BoardScreen: View {
     private let playersTip = PlayersTip()
     private let saveTip = SaveTip()
     private let tuckTip = TuckMenuTip()
+    /// One tip at a time, in this order.
+    @State private var tips = TipGroup(.ordered) {
+        PlayersTip()
+        SaveTip()
+        StepsTip()
+        TuckMenuTip()
+    }
     /// An action waiting on "discard unsaved changes?".
     @State private var pendingDiscard: DiscardAction?
 
     private enum NamingSave { case first, asNew }
     private enum DiscardAction { case newDrawing, open(Play) }
     @State private var clearTaps = 0
+    @State private var stepTaps = 0
+    private let stepsTip = StepsTip()
 
     private var theme: BoardTheme { BoardTheme(colorScheme) }
 
@@ -110,7 +119,7 @@ struct BoardScreen: View {
                 request(.newDrawing)
             }, activePlayID: session.activePlayID,
                onShare: { play in
-                share(play.drawing, mode: play.courtType, name: play.name) // waits for the playbook to close
+                share(play.steps, mode: play.courtType, name: play.name) // waits for the playbook to close
                 showingPlays = false
             },
                onDeleted: { session.playWasDeleted(id: $0) },
@@ -120,6 +129,7 @@ struct BoardScreen: View {
         .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.6), trigger: menuTucked)
         .sensoryFeedback(.selection, trigger: session.halfBasketLeft)
         .sensoryFeedback(.impact(weight: .medium), trigger: clearTaps)
+        .sensoryFeedback(.selection, trigger: stepTaps)
     }
 
     /// The space the court is fitted into, measured and handed to the board. Everything around it is still
@@ -141,6 +151,7 @@ struct BoardScreen: View {
                 fitArea(.phonePortrait)
                     .padding(.horizontal, 4)
                     .padding(.top, 4)
+                    .overlay(alignment: .bottom) { stepPill.padding(.bottom, 4) }
                 tray(.horizontal)
                     .padding(.top, 8)
                     .padding(.bottom, max(insets.bottom - 8, 8))
@@ -157,9 +168,14 @@ struct BoardScreen: View {
                         .padding(.leading, 1)
                         .padding(.trailing, 7)
                         .padding(.top, insets.top + 7)
+                    // Tray on the right, steps on the left. The pill is an overlay so it can never change how
+                    // wide the court gets (in the stack it narrowed the court by the status strip's width).
                     tray(.horizontal)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                        .padding(.trailing, 6)
+                        .overlay(alignment: .leading) { stepPill.padding(.leading, 4) }
                         .padding(.top, 6)
-                        .padding(.bottom, max(insets.bottom - 20, 6))
+                    .padding(.bottom, max(insets.bottom - 20, 6))
                 }
                 let menuTop = max(insets.trailing * 1.95, insets.top + 12)
                 tuckableStripMenu
@@ -188,6 +204,7 @@ struct BoardScreen: View {
                 .padding(.vertical, 8)
                 .padding(.bottom, insets.bottom / 2)
                 fitArea(.phoneLandscape)
+                    .overlay(alignment: .bottomTrailing) { stepPill.padding(4) }
                     .padding(.horizontal, 6)
                     .padding(.vertical, 6)
                     .padding(.bottom, insets.bottom / 2)
@@ -212,6 +229,9 @@ struct BoardScreen: View {
                     trayContents(.horizontal)
                     PillDivider(axis: .horizontal)
                     historyButtons(includeClear: true, size: QD.Metrics.compactControl)
+                    PillDivider(axis: .horizontal)
+                    stepButtons(size: QD.Metrics.compactControl)
+                    PillDivider(axis: .horizontal)
                     moreMenu
                     saveButton
                 }
@@ -272,9 +292,9 @@ struct BoardScreen: View {
     /// a popover swallows the next touch to dismiss itself, which ate the first line of a coach's X.
     private var tipCards: some View {
         VStack(spacing: 8) {
-            TipView(playersTip)
-            TipView(saveTip)
-            if arrangement == .foldedPortrait { TipView(tuckTip) }
+            if let tip = tips.currentTip, arrangement == .foldedPortrait || !(tip is TuckMenuTip) {
+                TipView(tip)
+            }
         }
         .tipBackground(QD.elevated)
         .frame(maxWidth: 380)
@@ -372,6 +392,33 @@ struct BoardScreen: View {
         }
     }
 
+    // MARK: - Steps
+
+    private func stepButtons(size: CGFloat) -> some View {
+        StepButtons(index: session.currentStep, count: session.stepCount, size: size,
+                    onPrevious: { changeStep { session.goToStep(session.currentStep - 1) } },
+                    onNext: { changeStep { session.goToStep(session.currentStep + 1) } },
+                    onAdd: { addStep() })
+    }
+
+    private var stepPill: some View {
+        StepPill(index: session.currentStep, count: session.stepCount,
+                 onPrevious: { changeStep { session.goToStep(session.currentStep - 1) } },
+                 onNext: { changeStep { session.goToStep(session.currentStep + 1) } },
+                 onAdd: { addStep() })
+    }
+
+    private func changeStep(_ body: () -> Void) {
+        withAnimation(.snappy(duration: 0.2)) { body() }
+        stepTaps += 1
+        UIAccessibility.post(notification: .announcement, argument: "Step \(session.currentStep + 1) of \(session.stepCount)")
+    }
+
+    private func addStep() {
+        stepsTip.invalidate(reason: .actionPerformed)
+        changeStep { session.addStep() }
+    }
+
     // MARK: - Saving
 
     /// Save: updates the play on the board, or asks for a name the first time. Shows a check once saved.
@@ -432,10 +479,14 @@ struct BoardScreen: View {
         }
     }
 
-    /// Exports a play as a PNG (what the board shows, light palette) and opens the share sheet.
-    private func share(_ drawing: PKDrawing, mode: CourtMode, name: String?) {
-        let image = PlayExporter.image(canonical: drawing, mode: mode, halfBasketLeft: session.halfBasketLeft, name: name)
-        let item = ShareItem(image: image, title: name ?? "Quick Draw play")
+        /// Exports a play as PNGs, one per step (what the board shows, light palette), and opens the share sheet.
+    private func share(_ steps: [PKDrawing], mode: CourtMode, name: String?) {
+        let title = name ?? "Quick Draw play"
+        let images = steps.enumerated().map { i, drawing in
+            PlayExporter.image(canonical: drawing, mode: mode, halfBasketLeft: session.halfBasketLeft,
+                               name: steps.count > 1 ? "\(title) · Step \(i + 1) of \(steps.count)" : name)
+        }
+        let item = ShareItem(images: images, title: title)
         // Let a closing sheet finish before presenting the next one.
         DispatchQueue.main.asyncAfter(deadline: .now() + (showingPlays ? 0.45 : 0)) { sharing = item }
     }
@@ -470,14 +521,21 @@ struct BoardScreen: View {
                 Button { showingPlays = true } label: { Label("Playbook", systemImage: "rectangle.on.rectangle.angled") }
                 Button { request(.newDrawing) } label: { Label("New Drawing", systemImage: "square.and.pencil") }
                 Button {
-                    share(session.drawing, mode: session.courtMode, name: session.activePlayName)
-                } label: { Label("Share Image", systemImage: "square.and.arrow.up") }
-                .disabled(session.drawing.strokes.isEmpty)
+                    share(session.allSteps, mode: session.courtMode, name: session.activePlayName)
+                } label: { Label(session.stepCount > 1 ? "Share Images" : "Share Image", systemImage: "square.and.arrow.up") }
+                .disabled(session.allSteps.allSatisfy { $0.strokes.isEmpty })
                 if session.activePlayID != nil {
                     Button {
                         draftName = PlayNaming.duplicateName(of: session.activePlayName ?? "Play")
                         namingSave = .asNew
                     } label: { Label("Save as New Play", systemImage: "plus.square.on.square") }
+                }
+            }
+            if session.stepCount > 1 {
+                Button(role: .destructive) {
+                    changeStep { session.deleteCurrentStep() }
+                } label: {
+                    Label("Delete Step \(session.currentStep + 1)", systemImage: "minus.square")
                 }
             }
             if arrangement != .large {
@@ -505,7 +563,7 @@ struct BoardScreen: View {
                 .pickerStyle(.menu)
             }
             Toggle(isOn: $session.autoClean) {
-                Label("Clean Up Arrows, Passes & Players", systemImage: "wand.and.stars")
+                Label("Clean Up Shapes", systemImage: "wand.and.stars")
             }
             #if DEBUG
             Section("Debug") {

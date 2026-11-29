@@ -14,20 +14,37 @@ final class Play {
     var courtSpecID: String = "nfhs-v1"
     var createdAt: Date = Date()
     var modifiedAt: Date = Date()
-    /// `PKDrawing.dataRepresentation()`: full-court space, light palette, fully editable.
+    /// `PKDrawing.dataRepresentation()`: full-court space, light palette, fully editable. The first step.
     @Attribute(.externalStorage) var drawingData: Data = Data()
+    /// Every step's drawing data (a property list of `[Data]`), for a play with more than one step.
+    @Attribute(.externalStorage) var stepsData: Data? = nil
     @Attribute(.externalStorage) var thumbnailPNG: Data? = nil
     var schemaVersion: Int = 1
 
-    init(name: String, courtType: CourtMode, drawingData: Data, thumbnailPNG: Data?) {
+    init(name: String, courtType: CourtMode, steps: [PKDrawing], thumbnailPNG: Data?) {
         self.name = name
         self.courtTypeRaw = courtType.rawValue
-        self.drawingData = drawingData
         self.thumbnailPNG = thumbnailPNG
+        setSteps(steps)
     }
 
     var courtType: CourtMode { CourtMode(rawValue: courtTypeRaw) ?? .half }
     var drawing: PKDrawing { (try? PKDrawing(data: drawingData)) ?? PKDrawing() }
+
+    /// The play step by step (one step for most plays).
+    var steps: [PKDrawing] {
+        guard let stepsData, let list = try? PropertyListDecoder().decode([Data].self, from: stepsData), list.count > 1 else {
+            return [drawing]
+        }
+        return list.map { (try? PKDrawing(data: $0)) ?? PKDrawing() }
+    }
+
+    var stepCount: Int { steps.count }
+
+    func setSteps(_ steps: [PKDrawing]) {
+        drawingData = (steps.first ?? PKDrawing()).dataRepresentation()
+        stepsData = steps.count > 1 ? try? PropertyListEncoder().encode(steps.map { $0.dataRepresentation() }) : nil
+    }
 }
 
 /// A small picture of a play: the full court and its ink, in either appearance. Always regenerable from the

@@ -170,3 +170,53 @@ struct CourtSegmentedControl: View {
         .overlay(Capsule().strokeBorder(QD.hairline, lineWidth: 0.5))
     }
 }
+
+/// Steps of a play: back, "2/3", then forward, or + on the last step to add the next one.
+struct StepButtons: View {
+    let index: Int
+    let count: Int
+    let size: CGFloat
+    let onPrevious: () -> Void
+    let onNext: () -> Void
+    let onAdd: () -> Void
+
+    private var onLast: Bool { index >= count - 1 }
+
+    var body: some View {
+        ToolIconButton(systemName: "chevron.left", label: "Previous step", isEnabled: index > 0, size: size * 0.8,
+                       action: onPrevious)
+        Text("\(index + 1)/\(count)")
+            .font(.system(size: 14, weight: .semibold, design: .rounded).monospacedDigit())
+            .foregroundStyle(QD.textPrimary)
+            .contentTransition(.numericText())
+            .frame(minWidth: 30)
+            .accessibilityLabel("Step \(index + 1) of \(count)")
+        if onLast {
+            ToolIconButton(systemName: "plus", label: "Add next step", size: size * 0.8, action: onAdd)
+                .accessibilityHint("Keeps the players, moves each one to the end of their line, and clears the lines.")
+        } else {
+            ToolIconButton(systemName: "chevron.right", label: "Next step", size: size * 0.8, action: onNext)
+        }
+    }
+}
+
+/// `StepButtons` on their own small pill, for layouts without a dock.
+struct StepPill: View {
+    let index: Int
+    let count: Int
+    let onPrevious: () -> Void
+    let onNext: () -> Void
+    let onAdd: () -> Void
+
+    var body: some View {
+        HStack(spacing: 0) {
+            StepButtons(index: index, count: count, size: QD.Metrics.compactControl,
+                        onPrevious: onPrevious, onNext: onNext, onAdd: onAdd)
+        }
+        .padding(.horizontal, 4)
+        .padding(.vertical, 2)
+        .background(Capsule().fill(QD.elevated))
+        .overlay(Capsule().strokeBorder(QD.hairline, lineWidth: 0.5))
+        .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
+    }
+}

@@ -309,13 +309,26 @@ Putting the coordinate math and court geometry in a package makes them testable 
 
 With Clean Up on, a small hand-drawn O (one closed, roundish loop up to 90 pt across) or X (two short strokes crossing near their middles, within 2.5 s) becomes a clean marker: one standard size (28 pt on screen), a crisp weight (at most 4.5 pt, never heavier than the pen), in the pen's color. They stay ordinary PencilKit strokes (an X is a two-stroke group), so undo, erase, save, thumbnails and export all just work. Recognition lives in `StrokeCleanup` and is unit-tested (`PlayerMarkerTests`).
 
+## Play notation: screens, dribbles, ball, numbers
+
+Also in `StrokeCleanup` (tests in `PlayMarksTests`):
+- **Screen:** a line, then a short bar across its end (straddling it, 55–125° to the line) → a clean ⊥ (one stroke).
+- **Dribble:** one zigzag stroke (4+ alternating turns, short legs) → an even zigzag along the same path, ending in a short straight run; a V drawn next adds an arrowhead to the same stroke.
+- **Tap inside a clean O** cycles its number 1–5 → none (single-line digits drawn as strokes, in the ring's group so they erase with it). **Tap just outside** puts the ball (a filled dot) there; there is one ball, so tapping beside another player moves it.
+
+Every cleaned stroke carries a `MarkTag` in its points' azimuth (ignored by monoline ink), trusted only on strokes the app built (points exactly 1 ms apart). `PlayMarks` reads players, numbers, the ball and movement lines back from any drawing.
+
+## Steps
+
+A play is a list of drawings (`BoardSession.steps`; `drawing` is the step on the board). **+** on the last step calls `PlayMarks.nextStep(after:)`: players, numbers and the ball are kept; each player moves to the end of the line that starts at them (cut, dribble or screen; up to three chained); a pass from the ball carrier moves the ball to the teammate nearest its end; every line is cleared. Saved as `Play.stepsData` (a property list of `[Data]`, nil for one step; `drawingData` is always step 1, so older builds and thumbnails still work) and in the scratchpad as `steps.plist` plus `stepIndex`. Share exports one image per step.
+
 ## Court styles
 
 **⋯ → Court Style**: Classic (white, or black in dark mode, with thin lines; follows Appearance), Hardwood (maple floor, paint stained a darker wood so all three inks read, heavier white lines; light UI), Chalkboard (slate board, chalk lines, light inks; dark UI). `CourtStyle` and `CourtPalette` in `DesignSystem.swift`. Exports and thumbnails stay Classic so shared images read anywhere.
 
 ## Release (M5: TestFlight)
 
-Ready in the project: app icon (clipboard design; source image and the script that makes it full-bleed in `design/icon/`, the earlier flat design kept in `design/icon/flat-alternative/`), bundle ID `com.joshr9.quickdraw`, version 1.0 (1), Sports category, `ITSAppUsesNonExemptEncryption = NO` (no export-compliance question), `PrivacyInfo.xcprivacy` (UserDefaults, reason CA92.1; no tracking, no data collected), first-run tips (TipKit: players, save, tuck menu). Debug-only controls are compiled out of Release.
+Ready in the project: app icon (clipboard design; source image and the script that makes it full-bleed in `design/icon/`, the earlier flat design kept in `design/icon/flat-alternative/`), bundle ID `com.joshr9.quickdraw`, version 1.0 (1), Sports category, `ITSAppUsesNonExemptEncryption = NO` (no export-compliance question), `PrivacyInfo.xcprivacy` (UserDefaults, reason CA92.1; no tracking, no data collected), first-run tips (TipKit, one at a time: players, save, steps, tuck menu). Debug-only controls are compiled out of Release.
 
 To ship a build:
 1. Xcode → QuickDraw target → Signing & Capabilities → choose your Team (Apple Developer Program).
