@@ -49,6 +49,7 @@ struct BoardScreen: View {
     private enum DiscardAction { case newDrawing, open(Play) }
     @State private var clearTaps = 0
     @State private var stepTaps = 0
+    @AppStorage("formationDefense") private var formationDefense = false
     /// Large screens: the marker whose thickness picker is open (tap the selected marker again).
     @State private var thicknessFor: InkColor?
     /// Rendering a play video: progress 0…1 (nil when not exporting).
@@ -564,6 +565,16 @@ struct BoardScreen: View {
                         .font(.system(size: 13, weight: .semibold, design: .rounded).monospacedDigit())
                         .foregroundStyle(QD.textPrimary)
                         .fixedSize()
+                    Button { session.togglePlaybackSpeed() } label: {
+                        Text(session.playbackSlow ? "½×" : "1×")
+                            .font(.system(size: 14, weight: .bold, design: .rounded))
+                            .foregroundStyle(session.playbackSlow ? QD.accent : QD.textPrimary)
+                            .frame(width: QD.Metrics.compactControl, height: QD.Metrics.compactControl)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(PressableStyle())
+                    .accessibilityLabel(session.playbackSlow ? "Half speed" : "Normal speed")
+                    .accessibilityHint("Switches between normal and half speed.")
                     ToolIconButton(systemName: "square.and.arrow.up", label: "Share as video",
                                    isEnabled: videoTask == nil, size: QD.Metrics.compactControl) { shareVideo() }
                 }
@@ -787,13 +798,25 @@ struct BoardScreen: View {
                     Label("Delete Step \(session.currentStep + 1)", systemImage: "minus.square")
                 }
             }
-            Button(role: .destructive) {
-                session.clear()
-                clearTaps += 1
-            } label: {
-                Label("Clear Board", systemImage: "trash")
+            Section {
+                Menu {
+                    ForEach(Formation.allCases) { f in
+                        Button(f.name) { session.placeFormation(f, defense: formationDefense) }
+                    }
+                    Toggle(isOn: $formationDefense) { Label("Include Defense", systemImage: "xmark") }
+                } label: { Label("Start From a Formation", systemImage: "person.3") }
+                Button { session.mirrorPlay() } label: { Label("Mirror Play", systemImage: "arrow.left.and.right.righttriangle.left.righttriangle.right") }
+                    .disabled(session.allSteps.allSatisfy { $0.strokes.isEmpty })
+                Button { session.clearLines() } label: { Label("Clear Lines, Keep Players", systemImage: "scribble") }
+                    .disabled(session.drawing.strokes.isEmpty)
+                Button(role: .destructive) {
+                    session.clear()
+                    clearTaps += 1
+                } label: {
+                    Label("Clear Board", systemImage: "trash")
+                }
+                .disabled(session.drawing.strokes.isEmpty)
             }
-            .disabled(session.drawing.strokes.isEmpty)
             Picker(selection: $courtStyle) {
                 ForEach(CourtStyle.allCases) { Label($0.label, systemImage: $0.systemImage).tag($0) }
             } label: {

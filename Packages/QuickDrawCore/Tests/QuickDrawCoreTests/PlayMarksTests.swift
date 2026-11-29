@@ -225,4 +225,57 @@ private final class Board {
         #expect(anim.frame(at: 0).drawing.strokes.count == 1)              // the line hasn't started
         #expect(anim.frame(at: anim.duration).drawing.strokes.count == 2)
     }
+
+    @Test func tapOnAnXNumbersTheDefender() {
+        let b = Board()
+        let t0 = Date()
+        b.draw(line(CGPoint(x: 190, y: 190), CGPoint(x: 210, y: 210), steps: 8), at: t0)
+        b.draw(line(CGPoint(x: 210, y: 190), CGPoint(x: 190, y: 210), steps: 8), at: t0.addingTimeInterval(0.3))
+        #expect(b.what == ["player X"])
+        b.draw(dot(CGPoint(x: 200, y: 200)))
+        b.draw(dot(CGPoint(x: 200, y: 200)))
+        let d = PlayMarks(b.drawing).players.first
+        #expect(d?.side == .defense)
+        #expect(d?.number == 2)
+    }
+
+    @Test func mirrorFlipsSidelineToSidelineAndKeepsNumbers() throws {
+        let b = Board()
+        let cy = CourtGeometry.courtRect.midY
+        b.draw(circle(CGPoint(x: 800, y: cy - 150)))
+        b.draw(dot(CGPoint(x: 800, y: cy - 150)))
+        let m = PlayMarks(PlayMarks.mirrored(b.drawing, turned: false))
+        let p = try #require(m.players.first)
+        #expect(abs(p.center.y - (cy + 150)) < 2)
+        #expect(p.number == 1)
+        // Mirroring twice is the original.
+        let back = PlayMarks(PlayMarks.mirrored(PlayMarks.mirrored(b.drawing, turned: false), turned: false))
+        #expect(try #require(back.players.first).center.distance(to: CGPoint(x: 800, y: cy - 150)) < 2)
+    }
+
+    @Test func clearLinesKeepsPlayersAndBall() {
+        let b = Board()
+        b.draw(circle(CGPoint(x: 200, y: 200)))
+        b.draw(dot(CGPoint(x: 222, y: 186)))
+        b.draw(line(CGPoint(x: 216, y: 260), CGPoint(x: 420, y: 260)))
+        let kept = PlayMarks(PlayMarks.markersOnly(b.drawing))
+        #expect(kept.players.count == 1)
+        #expect(kept.balls.count == 1)
+        #expect(kept.moves.isEmpty)
+    }
+
+    @Test func formationPlacesFiveNumberedPlayersBallAndDefense() {
+        let ink = PKInk(.pen, color: .black)
+        let strokes = Formation.horns.strokes(defense: true, unitsPerPoint: 1.1, penWidth: 7, offenseInk: ink,
+                                              defenseInk: ink, turned: false)
+        let m = PlayMarks(PKDrawing(strokes: strokes))
+        let offense = m.players.filter { $0.side == .offense }, defense = m.players.filter { $0.side == .defense }
+        #expect(offense.count == 5)
+        #expect(defense.count == 5)
+        #expect(Set(offense.compactMap(\.number)) == Set(1...5))
+        #expect(Set(defense.compactMap(\.number)) == Set(1...5))
+        #expect(m.balls.count == 1)
+        // All inside the half court.
+        #expect(m.players.allSatisfy { CourtGeometry.courtRect.contains($0.center) && $0.center.x < CourtGeometry.halfCourtLineX })
+    }
 }

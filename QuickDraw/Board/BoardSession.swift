@@ -214,6 +214,37 @@ final class BoardSession {
         flushScratchpad()
     }
 
+    // MARK: Play tools
+
+    /// Flips the whole play (every step) sideline to sideline: the same set run to the other side.
+    func mirrorPlay() {
+        let turned = host?.boardTurned ?? false
+        steps = allSteps.map { PlayMarks.mirrored($0, turned: turned) }
+        drawing = steps[currentStep]
+        editedSinceSave = true
+        host?.load(canonical: drawing, animated: true)
+        flushScratchpad()
+    }
+
+    /// Wipes this step's lines, keeping players, numbers and the ball (undoable).
+    func clearLines() {
+        host?.applyEdit(canonical: PlayMarks.markersOnly(drawing), actionName: "Clear Lines")
+    }
+
+    /// Places a formation on this step (undoable): orange offense 1–5 with the ball, black defense if asked.
+    func placeFormation(_ formation: Formation, defense: Bool) {
+        guard let host else { return }
+        let light = BoardTheme.light
+        let strokes = formation.strokes(defense: defense, unitsPerPoint: host.unitsPerPoint, penWidth: penWidth.rawValue,
+                                        offenseInk: PKInk(.monoline, color: light.color(for: .orange)),
+                                        defenseInk: PKInk(.monoline, color: light.color(for: .black)),
+                                        turned: host.boardTurned)
+        var d = drawing
+        d.strokes += strokes
+        host.applyEdit(canonical: d, actionName: "Formation")
+        if !isExpanded, courtMode != .half { chooseCourt(.half) }
+    }
+
     // MARK: Playback
 
     struct Playback: Equatable {
@@ -230,6 +261,14 @@ final class BoardSession {
         guard stepCount > 1 || !drawing.strokes.isEmpty else { return }
         playback = Playback()
         host?.startPlayback(allSteps)
+    }
+
+    /// Half speed for walking a team through it slowly.
+    private(set) var playbackSlow = false
+
+    func togglePlaybackSpeed() {
+        playbackSlow.toggle()
+        host?.playbackRate = playbackSlow ? 0.5 : 1
     }
 
     func togglePlaybackPaused() {

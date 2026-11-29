@@ -375,6 +375,22 @@ final class CanvasHostView: UIView, PKCanvasViewDelegate {
 
     func setTool(_ tool: PKTool) { canvas.tool = tool }
 
+    /// An undoable change to the whole board from a menu (clear lines, place a formation). `canonical` palette.
+    func applyEdit(canonical: PKDrawing, actionName: String) {
+        let before = window != nil && !UIAccessibility.isReduceMotionEnabled ? inkSnapshot() : nil
+        replaceDrawing(with: BoardTheme.light.remap(canonical, to: theme), actionName: actionName)
+        uprightNumbers()
+        if let before {
+            board.insertSubview(before, aboveSubview: canvas)
+            UIView.animate(withDuration: 0.25, animations: { before.alpha = 0 }) { _ in before.removeFromSuperview() }
+        }
+    }
+
+    /// The court is shown turned 90° (so new numbers are drawn to read upright).
+    var boardTurned: Bool { layout.rotated }
+    /// Court units per screen point (markers are a fixed size on screen).
+    var unitsPerPoint: CGFloat { 1 / max(layout.fit, 0.01) }
+
     /// The court's look (Classic / Hardwood / Chalkboard).
     var style: CourtStyle = .classic {
         didSet {
@@ -514,6 +530,8 @@ final class CanvasHostView: UIView, PKCanvasViewDelegate {
     private var playbackTime: TimeInterval = 0
     private var lastTick: CFTimeInterval = 0
     private(set) var playbackPaused = false
+    /// 1 = normal, 0.5 = half speed.
+    var playbackRate: Double = 1
     /// Each frame: current time, total duration, step shown, paused.
     var onPlayback: ((_ time: TimeInterval, _ duration: TimeInterval, _ step: Int, _ paused: Bool) -> Void)?
 
@@ -571,7 +589,7 @@ final class CanvasHostView: UIView, PKCanvasViewDelegate {
         let dt = now - lastTick
         lastTick = now
         guard !playbackPaused else { return }
-        playbackTime += dt
+        playbackTime += dt * playbackRate
         if playbackTime >= animation.duration {
             playbackTime = animation.duration
             playbackPaused = true // rest on the last step

@@ -117,10 +117,12 @@ public struct PlayMarks {
                 keptIndices.formUnion(idx)
             } else if tags.contains(.defense) {
                 let lines = idx.indices.filter { tags[$0] == .defense }.map { idx[$0] }
+                let digits = idx.indices.filter { tags[$0]?.digit != nil }
                 let box = StrokeCleanup.bounds(lines.flatMap(pts))
                 players.append(Player(side: .defense, center: CGPoint(x: box.midX, y: box.midY),
                                       radius: max(box.width, box.height) / 2,
-                                      number: nil, strokeIndices: lines, digitIndices: [], group: date))
+                                      number: digits.first.flatMap { tags[$0]?.digit },
+                                      strokeIndices: lines, digitIndices: digits.map { idx[$0] }, group: date))
                 keptIndices.formUnion(idx)
             } else if tags.allSatisfy({ $0 == .ball }) {
                 let box = StrokeCleanup.bounds(idx.flatMap(pts))
@@ -279,20 +281,39 @@ public enum PlayerDigits {
 }
 
 extension PlayerDigits {
-    /// Redraws any player number that isn't upright for the board as shown (`turned` = court turned 90°).
-    /// Nil when every number already reads upright.
-    public static func reoriented(_ drawing: PKDrawing, turned: Bool) -> PKDrawing? {
+    /// Where a player's number goes: inside an O; small, at the lower right of an X (as in "X1"), lower right as
+    /// seen on screen whichever way the court is turned.
+    static func placement(for player: PlayMarks.Player, turned: Bool) -> (center: CGPoint, height: CGFloat) {
+        switch player.side {
+        case .offense:
+            return (player.center, player.radius * 1.05)
+        case .defense:
+            let d = player.radius * 1.15
+            // Screen = court turned +90°: screen (+1, +1) is court (+1, −1).
+            let off = turned ? CGPoint(x: d, y: -d) : CGPoint(x: d, y: d)
+            return (player.center + off, player.radius * 1.05)
+        }
+    }
+
+    /// The strokes for `player`'s number `n` (in its marker's group, ink and a slightly lighter weight).
+    static func strokes(_ n: Int, for player: PlayMarks.Player, in drawing: PKDrawing, turned: Bool) -> [PKStroke] {
+        guard let first = player.strokeIndices.first else { return [] }
+        let marker = drawing.strokes[first]
+        let spot = placement(for: player, turned: turned)
+        return strokes(n, center: spot.center, height: spot.height, ink: marker.ink,
+                       width: StrokeCleanup.width(of: marker) * 0.8, group: marker.path.creationDate, turned: turned)
+    }
+
+    /// Redraws player numbers (all of them, or only those `where` picks) upright for the board as shown.
+    static func redrawn(_ drawing: PKDrawing, turned: Bool,
+                        where pick: (PlayMarks.Player, MarkTag) -> Bool = { _, _ in true }) -> PKDrawing? {
         let marks = PlayMarks(drawing)
         var replace: [Int: [PKStroke]] = [:]
         var drop = Set<Int>()
         for player in marks.players {
             guard let n = player.number, let first = player.digitIndices.first,
-                  let tag = MarkTag.of(drawing.strokes[first]), tag.isTurnedDigit != turned,
-                  let ringIndex = player.strokeIndices.first else { continue }
-            let ring = drawing.strokes[ringIndex]
-            let old = drawing.strokes[first]
-            replace[first] = strokes(n, center: player.center, height: player.radius * 1.05, ink: ring.ink,
-                                     width: StrokeCleanup.width(of: old), group: ring.path.creationDate, turned: turned)
+                  let tag = MarkTag.of(drawing.strokes[first]), pick(player, tag) else { continue }
+            replace[first] = strokes(n, for: player, in: drawing, turned: turned)
             drop.formUnion(player.digitIndices.dropFirst())
         }
         guard !replace.isEmpty else { return nil }
@@ -301,5 +322,114 @@ extension PlayerDigits {
             if let r = replace[i] { out += r } else { out.append(s) }
         }
         return PKDrawing(strokes: out)
+    }
+
+    /// Redraws any player number that isn't upright for the board as shown (`turned` = court turned 90°).
+    /// Nil when every number already reads upright.
+    public static func reoriented(_ drawing: PKDrawing, turned: Bool) -> PKDrawing? {
+        redrawn(drawing, turned: turned) { _, tag in tag.isTurnedDigit != turned }
+    }
+}
+
+extension PlayMarks {
+    /// The play flipped sideline to sideline (the same set run to the other side). Numbers are redrawn so they
+    /// still read the right way round.
+    public static func mirrored(_ drawing: PKDrawing, turned: Bool) -> PKDrawing {
+        let cy = CourtGeometry.courtRect.midY
+        let flip = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: 2 * cy)
+        var out = drawing
+        out.strokes = drawing.strokes.map { s in
+            var m = s
+            m.transform = s.transform.concatenating(flip)
+            return m
+        }
+        return PlayerDigits.redrawn(out, turned: turned) ?? out
+    }
+
+    /// Only the players, numbers and ball: every line wiped.
+    public static func markersOnly(_ drawing: PKDrawing) -> PKDrawing {
+        let marks = PlayMarks(drawing)
+        return PKDrawing(strokes: marks.keptIndices.sorted().map { drawing.strokes[$0] })
+    }
+}
+
+/// Common half-court sets, placed numbered 1–5 with the ball at the point (and, optionally, a defender on each).
+public enum Formation: String, CaseIterable, Identifiable, Sendable {
+    case fiveOut, oneFourHigh, horns, box, oneThreeOne
+
+    public var id: String { rawValue }
+
+    public var name: String {
+        switch self {
+        case .fiveOut: "5-Out"
+        case .oneFourHigh: "1-4 High"
+        case .horns: "Horns"
+        case .box: "Box"
+        case .oneThreeOne: "1-3-1"
+        }
+    }
+
+    /// Spots for players 1–5: feet from the baseline, and feet across from the middle of the court.
+    var spots: [(along: CGFloat, across: CGFloat)] {
+        switch self {
+        case .fiveOut: [(30, 0), (22, -17), (22, 17), (4, -21), (4, 21)]
+        case .oneFourHigh: [(30, 0), (21, -19), (21, 19), (19, -7), (19, 7)]
+        case .horns: [(30, 0), (3, -21), (3, 21), (19, -7), (19, 7)]
+        case .box: [(30, 0), (19, -7), (19, 7), (7, -7), (7, 7)]
+        case .oneThreeOne: [(30, 0), (21, -18), (21, 18), (19, 0), (5, -11)]
+        }
+    }
+
+    /// Court-space spot for player `i` (0-based), at the left (basket) end.
+    func point(_ i: Int) -> CGPoint {
+        let r = CourtGeometry.courtRect
+        let s = spots[i]
+        return CGPoint(x: r.minX + s.along * 12, y: r.midY + s.across * 12)
+    }
+
+    /// The formation's strokes. Sizes follow the board's scale (`unitsPerPoint`) like hand-drawn markers.
+    public func strokes(defense: Bool, unitsPerPoint u: CGFloat, penWidth: CGFloat, offenseInk: PKInk,
+                        defenseInk: PKInk, turned: Bool) -> [PKStroke] {
+        let r = StrokeCleanup.playerSizePoints * u / 2
+        let width = max(min(penWidth, StrokeCleanup.playerWeightPoints * u), 2 * u)
+        let basket = CGPoint(x: CourtGeometry.courtRect.minX + 63, y: CourtGeometry.courtRect.midY)
+        let base = Date().timeIntervalSinceReferenceDate
+        var out: [PKStroke] = []
+        for i in 0..<5 {
+            let c = point(i)
+            let date = Date(timeIntervalSinceReferenceDate: base + Double(i) * 0.001)
+            let ring = (0...48).map { k -> CGPoint in
+                let t = CGFloat(k) / 48 * 2 * .pi - .pi / 2
+                return CGPoint(x: c.x + r * cos(t), y: c.y + r * sin(t))
+            }
+            let o = StrokeCleanup.makeStroke(along: ring, ink: offenseInk, width: width, closed: true, creationDate: date,
+                                             tag: .offense)
+            let player = PlayMarks.Player(side: .offense, center: c, radius: r, number: i + 1, strokeIndices: [0],
+                                          digitIndices: [], group: date)
+            out.append(o)
+            out += PlayerDigits.strokes(i + 1, for: player, in: PKDrawing(strokes: [o]), turned: turned)
+            if i == 0 {
+                // The ball, up and to the right of the point guard as seen on screen.
+                let dir = turned ? CGPoint(x: -0.7, y: -0.7) : CGPoint(x: 0.7, y: -0.7)
+                let rb = r * 0.3
+                out.append(StrokeCleanup.ball(at: c + dir * (r + rb * 1.6), radius: rb, ink: offenseInk,
+                                              group: Date(timeIntervalSinceReferenceDate: base + 0.5)))
+            }
+            guard defense else { continue }
+            // A defender a step toward the basket from each man.
+            let toward = (basket - c).normalized
+            let dc = c + toward * 46
+            let h = StrokeCleanup.playerSizePoints * u / 2 * 0.85
+            let dDate = Date(timeIntervalSinceReferenceDate: base + 1 + Double(i) * 0.001)
+            let x1 = StrokeCleanup.makeStroke(along: [dc + CGPoint(x: -h, y: -h), dc + CGPoint(x: h, y: h)], ink: defenseInk,
+                                              width: width, creationDate: dDate, tag: .defense)
+            let x2 = StrokeCleanup.makeStroke(along: [dc + CGPoint(x: h, y: -h), dc + CGPoint(x: -h, y: h)], ink: defenseInk,
+                                              width: width, creationDate: dDate, tag: .defense)
+            let defender = PlayMarks.Player(side: .defense, center: dc, radius: h, number: i + 1, strokeIndices: [0],
+                                            digitIndices: [], group: dDate)
+            out += [x1, x2]
+            out += PlayerDigits.strokes(i + 1, for: defender, in: PKDrawing(strokes: [x1]), turned: turned)
+        }
+        return out
     }
 }

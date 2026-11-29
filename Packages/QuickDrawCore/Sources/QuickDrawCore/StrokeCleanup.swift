@@ -473,22 +473,22 @@ public final class StrokeCleanup {
         var strokes = drawing.strokes
         strokes.removeLast() // the dot itself
         let marks = PlayMarks(PKDrawing(strokes: strokes))
-        guard let player = marks.players.filter({ $0.side == .offense })
-                .min(by: { $0.center.distance(to: p) < $1.center.distance(to: p) }),
-              player.center.distance(to: p) <= player.radius * 2.4 else { return nil }
-        let ring = strokes[player.strokeIndices[0]]
-        if player.center.distance(to: p) <= player.radius * 0.85 {
-            // Number: next digit, or none after 5.
+        // Number: a tap inside an O or right on an X cycles 1…5 → none.
+        if let player = marks.players.min(by: { $0.center.distance(to: p) < $1.center.distance(to: p) }),
+           player.center.distance(to: p) <= player.radius * (player.side == .offense ? 0.85 : 0.95) {
             let next = (player.number ?? 0) + 1
             let digitIndices = Set(player.digitIndices)
+            let current = PKDrawing(strokes: strokes)
             strokes = strokes.enumerated().filter { !digitIndices.contains($0.offset) }.map(\.element)
             if next <= 5 {
-                strokes += PlayerDigits.strokes(next, center: player.center, height: player.radius * 1.05,
-                                                ink: ring.ink, width: Self.width(of: ring) * 0.8,
-                                                group: ring.path.creationDate, turned: viewTurned)
+                strokes += PlayerDigits.strokes(next, for: player, in: current, turned: viewTurned)
             }
             return .replace(PKDrawing(strokes: strokes), next <= 5 ? "player number" : "player number cleared")
         }
+        // Ball: just outside an O.
+        guard let player = marks.players.filter({ $0.side == .offense })
+                .min(by: { $0.center.distance(to: p) < $1.center.distance(to: p) }),
+              player.center.distance(to: p) <= player.radius * 2.4 else { return nil }
         // Ball: one per board; it sits just outside the player, on the side that was tapped.
         let ballIndices = Set(marks.balls.flatMap(\.strokeIndices))
         strokes = strokes.enumerated().filter { !ballIndices.contains($0.offset) }.map(\.element)
