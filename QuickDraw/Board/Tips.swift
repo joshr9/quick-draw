@@ -42,7 +42,7 @@ struct TuckMenuTip: Tip {
 
 struct StepsTip: Tip {
     var title: Text { Text("Run the play") }
-    var message: Text? { Text("Tap + for the next step. Players move to the end of their lines and the lines clear, ready for the next action.") }
+    var message: Text? { Text("Tap Next step to start the next action. Players move to the end of their lines and the lines clear. Press and hold it to duplicate or delete a step.") }
     var image: Image? { Image(systemName: "square.stack") }
     var rules: [Rule] {
         #Rule(QDTips.drew) { $0.donations.count >= 10 }

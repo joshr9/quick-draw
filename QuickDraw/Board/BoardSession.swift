@@ -204,6 +204,16 @@ final class BoardSession {
         flushScratchpad()
     }
 
+    /// Adds an exact copy of this step right after it (to try a variation) and shows it.
+    func duplicateCurrentStep() {
+        steps[currentStep] = drawing
+        steps.insert(drawing, at: currentStep + 1)
+        currentStep += 1
+        editedSinceSave = true
+        host?.load(canonical: drawing, animated: true)
+        flushScratchpad()
+    }
+
     /// Removes the step on the board (never the last one left).
     func deleteCurrentStep() {
         guard steps.count > 1 else { return }

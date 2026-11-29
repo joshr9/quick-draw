@@ -51,7 +51,12 @@ struct BoardScreen: View {
     @State private var stepTaps = 0
     /// Large screens: the marker whose thickness picker is open (tap the selected marker again).
     @State private var thicknessFor: InkColor?
-    @State private var flash: String?
+    @State private var flash: Flash?
+    private struct Flash: Equatable {
+        let id = UUID()
+        let text: String
+        let symbol: String
+    }
     private let stepsTip = StepsTip()
 
     private var theme: BoardTheme { BoardTheme(colorScheme) }
@@ -108,11 +113,8 @@ struct BoardScreen: View {
         .onChange(of: session.historyFlash.count) {
             GesturesTip().invalidate(reason: .actionPerformed)
             undoTaps += 1
-            withAnimation(.snappy(duration: 0.15)) { flash = session.historyFlash.text }
-            let shown = session.historyFlash.count
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
-                if session.historyFlash.count == shown { withAnimation(.easeOut(duration: 0.25)) { flash = nil } }
-            }
+            let text = session.historyFlash.text
+            showFlash(text, symbol: text.hasPrefix("Redo") ? "arrow.uturn.forward" : "arrow.uturn.backward")
         }
         .overlay(alignment: .bottom) { tipCards }
         .alert(namingSave == .asNew ? "Save as New Play" : "Save Play", isPresented: namingBinding) {
@@ -257,7 +259,8 @@ struct BoardScreen: View {
                     PillDivider(axis: .horizontal)
                     historyButtons(includeClear: false, size: QD.Metrics.compactControl)
                     PillDivider(axis: .horizontal)
-                    stepButtons(size: QD.Metrics.compactControl)
+                    HStack(spacing: 0) { stepButtons(size: QD.Metrics.compactControl) }
+                        .contextMenu { stepMenu }
                     PillDivider(axis: .horizontal)
                     moreMenu
                     saveButton
@@ -281,7 +284,8 @@ struct BoardScreen: View {
                         moreMenu
                     }
                     Spacer(minLength: 12)
-                    ToolPill(axis: .vertical) { VStack(spacing: 0) { stepButtons(size: QD.Metrics.compactControl) } }
+                    ToolPill(axis: .vertical) { VStack(spacing: 0) { stepButtons(size: QD.Metrics.compactControl, axis: .vertical) } }
+                        .contextMenu { stepMenu }
                     ToolPill(axis: .vertical) { historyButtons(includeClear: false) }
                     ToolPill(axis: .vertical) { markerSlots(.vertical, bottomUp: true) }
                     Spacer(minLength: 12).frame(maxHeight: 150)
@@ -463,11 +467,32 @@ struct BoardScreen: View {
 
     // MARK: - Steps
 
-    private func stepButtons(size: CGFloat) -> some View {
-        StepButtons(index: session.currentStep, count: session.stepCount, size: size,
-                    onPrevious: { changeStep { session.goToStep(session.currentStep - 1) } },
-                    onNext: { changeStep { session.goToStep(session.currentStep + 1) } },
-                    onAdd: { addStep() })
+    private func stepButtons(size: CGFloat, axis: Axis = .horizontal) -> some View {
+        StepButtons(index: session.currentStep, count: session.stepCount, size: size, axis: axis,
+                    onPrevious: { goToStep(session.currentStep - 1) },
+                    onNext: { goToStep(session.currentStep + 1) },
+                    onAdd: { addStep() },
+                    onGo: { goToStep($0) })
+    }
+
+    /// Press and hold any step control: manage steps in one place.
+    @ViewBuilder private var stepMenu: some View {
+        Button { addStep() } label: { Label("Next Step", systemImage: "plus") }
+        Button { changeStep { session.duplicateCurrentStep() } } label: {
+            Label("Duplicate This Step", systemImage: "plus.square.on.square")
+        }
+        if session.stepCount > 1 {
+            Menu {
+                ForEach(0..<session.stepCount, id: \.self) { i in
+                    Button { goToStep(i) } label: {
+                        if i == session.currentStep { Label("Step \(i + 1)", systemImage: "checkmark") } else { Text("Step \(i + 1)") }
+                    }
+                }
+            } label: { Label("Go to Step", systemImage: "list.number") }
+            Button(role: .destructive) { changeStep { session.deleteCurrentStep() } } label: {
+                Label("Delete This Step", systemImage: "trash")
+            }
+        }
     }
 
     /// Undo and redo on their own small pill, for the folded Duo's bottom row.
@@ -482,15 +507,32 @@ struct BoardScreen: View {
 
     private var stepPill: some View {
         StepPill(index: session.currentStep, count: session.stepCount,
-                 onPrevious: { changeStep { session.goToStep(session.currentStep - 1) } },
-                 onNext: { changeStep { session.goToStep(session.currentStep + 1) } },
-                 onAdd: { addStep() })
+                 onPrevious: { goToStep(session.currentStep - 1) },
+                 onNext: { goToStep(session.currentStep + 1) },
+                 onAdd: { addStep() },
+                 onGo: { goToStep($0) })
+            .contextMenu { stepMenu }
     }
 
+    private func goToStep(_ i: Int) {
+        changeStep { session.goToStep(i) }
+    }
+
+    /// Every step change says where you are: "Step 2 of 4" flashes on the board (and is announced).
     private func changeStep(_ body: () -> Void) {
         withAnimation(.snappy(duration: 0.2)) { body() }
         stepTaps += 1
-        UIAccessibility.post(notification: .announcement, argument: "Step \(session.currentStep + 1) of \(session.stepCount)")
+        let text = "Step \(session.currentStep + 1) of \(session.stepCount)"
+        showFlash(text, symbol: "square.stack")
+        UIAccessibility.post(notification: .announcement, argument: text)
+    }
+
+    private func showFlash(_ text: String, symbol: String) {
+        withAnimation(.snappy(duration: 0.15)) { flash = Flash(text: text, symbol: symbol) }
+        let shown = flash
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) {
+            if flash == shown { withAnimation(.easeOut(duration: 0.25)) { flash = nil } }
+        }
     }
 
     private func addStep() {
@@ -543,8 +585,9 @@ struct BoardScreen: View {
 
     /// "Undo" / "Redo" flashed in the middle of the board after a finger-tap gesture.
     @ViewBuilder private var historyFlashBadge: some View {
-        if let text = flash {
-            Label(text, systemImage: text.hasPrefix("Redo") ? "arrow.uturn.forward" : "arrow.uturn.backward")
+        if let flash {
+            Label(flash.text, systemImage: flash.symbol)
+                .id(flash.id)
                 .font(QD.Typeface.badge)
                 .foregroundStyle(QD.textPrimary)
                 .padding(.horizontal, 16)
