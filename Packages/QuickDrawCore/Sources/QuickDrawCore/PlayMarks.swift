@@ -58,6 +58,7 @@ public struct PlayMarks {
     public struct Ball {
         public var center: CGPoint
         public var strokeIndices: [Int]
+        public var group: Date
     }
 
     public enum MoveKind: Sendable { case cut, screen, dribble, pass, freehand }
@@ -69,6 +70,10 @@ public struct PlayMarks {
         public var end: CGPoint
         /// Raw strokes don't know which end is the start; either may be.
         public var reversible: Bool
+        /// The line itself, start to end (court space), for animating along it.
+        public var path: [CGPoint]
+        /// Indices of its strokes (a dashed pass is several).
+        public var strokeIndices: [Int]
     }
 
     public private(set) var players: [Player] = []
@@ -86,6 +91,12 @@ public struct PlayMarks {
             groups[s.path.creationDate, default: []].append(i)
         }
         func pts(_ i: Int) -> [CGPoint] { StrokeCleanup.points(strokes[i], spacing: 1) }
+        /// Control points from the start up to `fromEnd` points before the end (inclusive), in court space.
+        func run(_ i: Int, dropLast fromEnd: Int = 0) -> [CGPoint] {
+            let s = strokes[i]
+            let n = max(1, s.path.count - fromEnd)
+            return (0..<n).map { s.path[$0].location.applying(s.transform) }
+        }
         func cp(_ i: Int, _ k: Int) -> CGPoint {
             let s = strokes[i]
             let n = s.path.count
@@ -113,7 +124,7 @@ public struct PlayMarks {
                 keptIndices.formUnion(idx)
             } else if tags.allSatisfy({ $0 == .ball }) {
                 let box = StrokeCleanup.bounds(idx.flatMap(pts))
-                balls.append(Ball(center: CGPoint(x: box.midX, y: box.midY), strokeIndices: idx))
+                balls.append(Ball(center: CGPoint(x: box.midX, y: box.midY), strokeIndices: idx, group: date))
                 keptIndices.formUnion(idx)
             } else if tags.contains(.pass) {
                 // Dashes in drawing order, then (maybe) a 3-point head [b1, tip, b2] × 3.
@@ -126,23 +137,27 @@ public struct PlayMarks {
                 guard let first = dashes.first, let last = dashes.last else { continue }
                 let start = cp(first, 0)
                 let end = headIdx.map { cp($0, 4) } ?? cp(last, -1)
-                moves.append(Move(kind: .pass, start: start, end: end, reversible: headIdx == nil))
+                moves.append(Move(kind: .pass, start: start, end: end, reversible: headIdx == nil,
+                                  path: dashes.flatMap { run($0) } + [end], strokeIndices: idx))
             } else if idx.count == 1, let tag = tags[0] {
                 let i = idx[0]
                 switch tag {
-                case .cut: moves.append(Move(kind: .cut, start: cp(i, 0), end: cp(i, -12), reversible: false))
-                case .screen: moves.append(Move(kind: .screen, start: cp(i, 0), end: cp(i, -7), reversible: false))
+                case .cut: moves.append(Move(kind: .cut, start: cp(i, 0), end: cp(i, -12), reversible: false,
+                                             path: run(i, dropLast: 11), strokeIndices: idx))
+                case .screen: moves.append(Move(kind: .screen, start: cp(i, 0), end: cp(i, -7), reversible: false,
+                                                path: run(i, dropLast: 6), strokeIndices: idx))
                 case .dribble:
                     // With a head the tip sits 12 points from the end; without, it's the last point.
                     let hasHead = strokes[i].path.count >= 15 && cp(i, -12) == cp(i, -10) && cp(i, -12) == cp(i, -6)
-                    moves.append(Move(kind: .dribble, start: cp(i, 0), end: hasHead ? cp(i, -12) : cp(i, -1), reversible: false))
+                    moves.append(Move(kind: .dribble, start: cp(i, 0), end: hasHead ? cp(i, -12) : cp(i, -1), reversible: false,
+                                      path: run(i, dropLast: hasHead ? 11 : 0), strokeIndices: idx))
                 default: break
                 }
             } else if tags.allSatisfy({ $0 == nil }) {
                 // Freehand: a line from one end to the other (either way round).
                 let all = idx.flatMap(pts)
                 guard let a = all.first, let b = all.last, a.distance(to: b) > 0 else { continue }
-                moves.append(Move(kind: .freehand, start: a, end: b, reversible: true))
+                moves.append(Move(kind: .freehand, start: a, end: b, reversible: true, path: all, strokeIndices: idx))
             }
         }
     }

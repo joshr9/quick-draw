@@ -362,6 +362,7 @@ final class CanvasHostView: UIView, PKCanvasViewDelegate {
         setDrawingProgrammatically(BoardTheme.light.remap(canonical, to: theme), isEdit: false)
         canvas.undoManager?.removeAllActions()
         uprightNumbers()
+        if animation != nil { renderPlaybackFrame() }
         if let before {
             board.insertSubview(before, aboveSubview: canvas)
             canvas.alpha = 0
@@ -505,6 +506,94 @@ final class CanvasHostView: UIView, PKCanvasViewDelegate {
 
     /// The visible ink as an image, placed exactly over the canvas (rendered in Chalk-locked traits so
     /// PencilKit doesn't invert it).
+    // MARK: - Playback
+
+    private var animation: PlayAnimation?
+    private var playbackView: UIImageView?
+    private var displayLink: CADisplayLink?
+    private var playbackTime: TimeInterval = 0
+    private var lastTick: CFTimeInterval = 0
+    private(set) var playbackPaused = false
+    /// Each frame: current time, total duration, step shown, paused.
+    var onPlayback: ((_ time: TimeInterval, _ duration: TimeInterval, _ step: Int, _ paused: Bool) -> Void)?
+
+    /// Plays a play over the board (the canvas hides; drawing is off until `stopPlayback`). `canonical` steps.
+    func startPlayback(_ steps: [PKDrawing]) {
+        stopPlayback()
+        let anim = PlayAnimation(steps: steps)
+        animation = anim
+        let view = UIImageView(frame: canvas.frame)
+        view.isUserInteractionEnabled = false
+        board.insertSubview(view, aboveSubview: canvas)
+        playbackView = view
+        canvas.isHidden = true
+        canvas.isUserInteractionEnabled = false
+        playbackTime = 0
+        playbackPaused = false
+        renderPlaybackFrame()
+        let link = CADisplayLink(target: self, selector: #selector(playbackTick(_:)))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
+        lastTick = CACurrentMediaTime()
+        link.add(to: .main, forMode: .common)
+        displayLink = link
+    }
+
+    func setPlaybackPaused(_ paused: Bool) {
+        guard let animation else { return }
+        // Play from the top again once it has finished.
+        if !paused, playbackTime >= animation.duration { playbackTime = 0 }
+        playbackPaused = paused
+        lastTick = CACurrentMediaTime()
+        renderPlaybackFrame()
+    }
+
+    /// Scrubbing: jump to a time (the playback keeps its paused state).
+    func seekPlayback(to time: TimeInterval) {
+        guard let animation else { return }
+        playbackTime = min(max(time, 0), animation.duration)
+        lastTick = CACurrentMediaTime()
+        renderPlaybackFrame()
+    }
+
+    func stopPlayback() {
+        displayLink?.invalidate()
+        displayLink = nil
+        animation = nil
+        playbackView?.removeFromSuperview()
+        playbackView = nil
+        canvas.isHidden = false
+        canvas.isUserInteractionEnabled = true
+    }
+
+    @objc private func playbackTick(_ link: CADisplayLink) {
+        guard let animation else { return }
+        let now = CACurrentMediaTime()
+        let dt = now - lastTick
+        lastTick = now
+        guard !playbackPaused else { return }
+        playbackTime += dt
+        if playbackTime >= animation.duration {
+            playbackTime = animation.duration
+            playbackPaused = true // rest on the last step
+        }
+        renderPlaybackFrame()
+    }
+
+    private func renderPlaybackFrame() {
+        guard let animation, let view = playbackView else { return }
+        let frame = animation.frame(at: playbackTime)
+        view.frame = canvas.frame
+        let fit = max(layout.fit, 0.01), o = canvas.contentOffset
+        let rect = CGRect(x: o.x / fit, y: o.y / fit, width: canvas.bounds.width / fit, height: canvas.bounds.height / fit)
+        let upright = PlayerDigits.reoriented(frame.drawing, turned: layout.rotated) ?? frame.drawing
+        let ink = BoardTheme.light.remap(upright, to: theme)
+        UITraitCollection(userInterfaceStyle: .light).performAsCurrent {
+            // 2× is plenty for moving ink and keeps every frame quick to draw.
+            view.image = ink.image(from: rect, scale: fit * min(window?.screen.scale ?? 2, 2))
+        }
+        onPlayback?(playbackTime, animation.duration, frame.step, playbackPaused)
+    }
+
     private func inkSnapshot() -> UIImageView {
         let fit = max(layout.fit, 0.01), o = canvas.contentOffset
         let rect = CGRect(x: o.x / fit, y: o.y / fit, width: canvas.bounds.width / fit, height: canvas.bounds.height / fit)

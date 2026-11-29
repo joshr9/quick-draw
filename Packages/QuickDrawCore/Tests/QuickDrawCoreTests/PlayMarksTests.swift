@@ -186,4 +186,43 @@ private final class Board {
         let free = CourtSpace.layout(mode: .full, available: CGSize(width: 665, height: 697), previouslyRotated: false)
         #expect(!free.rotated) // without the hinge rule, too close to call
     }
+
+    @Test func playAnimationRunsTheStepsAndPlayersFollowTheirCuts() throws {
+        let b = Board()
+        let t0 = Date()
+        b.draw(circle(CGPoint(x: 200, y: 400)), at: t0)
+        // A curved cut that bows up to y≈300, ending at (420, 400).
+        let curve = (0...30).map { i -> CGPoint in
+            let t = CGFloat(i) / 30
+            return CGPoint(x: 216 + 204 * t, y: 400 - 100 * sin(t * .pi))
+        }
+        b.draw(curve, at: t0.addingTimeInterval(1))
+        b.draw([CGPoint(x: 402, y: 380), CGPoint(x: 411, y: 391), CGPoint(x: 421, y: 400),
+                CGPoint(x: 406, y: 406), CGPoint(x: 398, y: 414)], at: t0.addingTimeInterval(1.5))
+        #expect(b.what.last == "arrow")
+        let steps = [b.drawing, PlayMarks.nextStep(after: b.drawing)]
+        let anim = PlayAnimation(steps: steps)
+        #expect(anim.duration > 3)
+
+        // Half way through the move the player is up on the curve, not on the straight line between spots.
+        let timing = PlayAnimation.Timing()
+        let midMove = timing.drawOn + timing.settle + timing.move / 2
+        let mid = PlayMarks(anim.frame(at: midMove).drawing)
+        let player = try #require(mid.players.first)
+        #expect(player.center.y < 340)
+
+        // The end is exactly the last step.
+        let end = PlayMarks(anim.frame(at: anim.duration).drawing)
+        #expect(try #require(end.players.first).center.distance(to: CGPoint(x: 420, y: 400)) < 6)
+        #expect(end.moves.isEmpty)
+    }
+
+    @Test func singleStepAnimationJustDrawsTheLinesOn() {
+        let b = Board()
+        b.draw(circle(CGPoint(x: 200, y: 200)))
+        b.draw(line(CGPoint(x: 216, y: 200), CGPoint(x: 400, y: 200)))
+        let anim = PlayAnimation(steps: [b.drawing])
+        #expect(anim.frame(at: 0).drawing.strokes.count == 1)              // the line hasn't started
+        #expect(anim.frame(at: anim.duration).drawing.strokes.count == 2)
+    }
 }

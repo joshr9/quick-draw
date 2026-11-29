@@ -38,6 +38,9 @@ struct BoardRepresentable: UIViewRepresentable {
         host.onPencilNextColor = { [weak session] in
             DispatchQueue.main.async { session?.nextColor() }
         }
+        host.onPlayback = { [weak session] time, duration, step, paused in
+            session?.playbackDidUpdate(time: time, duration: duration, step: step, paused: paused)
+        }
         host.onHingeChanged = { [weak session] hasHinge in
             DispatchQueue.main.async { if session?.isFoldable != hasHinge { session?.isFoldable = hasHinge } }
         }

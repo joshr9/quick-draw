@@ -60,7 +60,7 @@ enum PlayThumbnail {
         let size = CGSize(width: width, height: (region.height * scale).rounded())
         let format = UIGraphicsImageRendererFormat()
         format.scale = 2
-        let drawing = BoardTheme.light.remap(canonical, to: theme)
+        let drawing = BoardTheme.light.remap(PlayerDigits.reoriented(canonical, turned: false) ?? canonical, to: theme)
         var ink: UIImage?
         // PencilKit stays in light traits; the dark palette is our own remap.
         UITraitCollection(userInterfaceStyle: .light).performAsCurrent {

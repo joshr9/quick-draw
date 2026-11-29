@@ -214,6 +214,42 @@ final class BoardSession {
         flushScratchpad()
     }
 
+    // MARK: Playback
+
+    struct Playback: Equatable {
+        var time: TimeInterval = 0
+        var duration: TimeInterval = 0
+        var step = 0
+        var paused = false
+    }
+
+    /// Non-nil while the play is running on the board (tools hidden, drawing off).
+    private(set) var playback: Playback?
+
+    func play() {
+        guard stepCount > 1 || !drawing.strokes.isEmpty else { return }
+        playback = Playback()
+        host?.startPlayback(allSteps)
+    }
+
+    func togglePlaybackPaused() {
+        guard let playback else { return }
+        host?.setPlaybackPaused(!playback.paused)
+    }
+
+    func seekPlayback(to time: TimeInterval) { host?.seekPlayback(to: time) }
+
+    func stopPlayback() {
+        host?.stopPlayback()
+        playback = nil
+    }
+
+    /// From the board, every frame.
+    func playbackDidUpdate(time: TimeInterval, duration: TimeInterval, step: Int, paused: Bool) {
+        guard playback != nil else { return }
+        playback = Playback(time: time, duration: duration, step: step, paused: paused)
+    }
+
     /// Removes the step on the board (never the last one left).
     func deleteCurrentStep() {
         guard steps.count > 1 else { return }

@@ -322,6 +322,10 @@ Every cleaned stroke carries a `MarkTag` in its points' azimuth (ignored by mono
 
 A play is a list of drawings (`BoardSession.steps`; `drawing` is the step on the board). **+** on the last step calls `PlayMarks.nextStep(after:)`: players, numbers and the ball are kept; each player moves to the end of the line that starts at them (cut, dribble or screen; up to three chained); a pass from the ball carrier moves the ball to the teammate nearest its end; every line is cleared. Saved as `Play.stepsData` (a property list of `[Data]`, nil for one step; `drawingData` is always step 1, so older builds and thumbnails still work) and in the scratchpad as `steps.plist` plus `stepIndex`. Share exports one image per step.
 
+## Play and video
+
+`PlayAnimation` (core, tested) turns a play's steps into one timeline: each step's lines draw on, the board settles, then every player and the ball travel along their own lines (matched across steps by marker group; "Next step" keeps it) while the lines fade. The ball rides its carrier's dribble, then follows the pass. Anything without a match fades. In-app ▶ Play renders frames over the board (`CanvasHostView.startPlayback`), with pause, scrub and step label; Share as Video renders the same frames through `PlayExporter` to an H.264 MP4 (`PlayVideoExporter`, 30 fps, 1280 px). Player numbers are redrawn upright for whatever orientation renders them. Everything is free for now (no Pro tier).
+
 ## Court styles
 
 **⋯ → Court Style**: Classic (white, or black in dark mode, with thin lines; follows Appearance), Hardwood (maple floor, paint stained a darker wood so all three inks read, heavier white lines; light UI), Chalkboard (slate board, chalk lines, light inks; dark UI). `CourtStyle` and `CourtPalette` in `DesignSystem.swift`. Exports and thumbnails stay Classic so shared images read anywhere.

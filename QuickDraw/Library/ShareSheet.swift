@@ -5,7 +5,9 @@ import UIKit
 /// Play images ready to share, one per step (identifiable so it can drive `.sheet(item:)`).
 struct ShareItem: Identifiable {
     let id = UUID()
-    let images: [UIImage]
+    var images: [UIImage] = []
+    /// A play video (shared instead of images when set).
+    var videoURL: URL? = nil
     let title: String
 }
 
@@ -15,8 +17,11 @@ struct ShareSheet: UIViewControllerRepresentable {
     let item: ShareItem
 
     func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: item.images.map { PlayImageSource(image: $0, title: item.title) },
-                                 applicationActivities: nil)
+        if let url = item.videoURL {
+            return UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        }
+        return UIActivityViewController(activityItems: item.images.map { PlayImageSource(image: $0, title: item.title) },
+                                        applicationActivities: nil)
     }
 
     func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}

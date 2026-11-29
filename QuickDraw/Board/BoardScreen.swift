@@ -51,6 +51,9 @@ struct BoardScreen: View {
     @State private var stepTaps = 0
     /// Large screens: the marker whose thickness picker is open (tap the selected marker again).
     @State private var thicknessFor: InkColor?
+    /// Rendering a play video: progress 0…1 (nil when not exporting).
+    @State private var videoProgress: Double?
+    @State private var videoTask: Task<Void, Never>?
     @State private var flash: Flash?
     private struct Flash: Equatable {
         let id = UUID()
@@ -100,6 +103,9 @@ struct BoardScreen: View {
                 chrome(insets: geo.safeAreaInsets)
                     .ignoresSafeArea()
             }
+            .opacity(session.playback == nil ? 1 : 0)
+            .allowsHitTesting(session.playback == nil)
+            playbackOverlay
         }
         .animation(QD.Motion.spring(QD.Motion.toolbar, reduceMotion: reduceMotion), value: arrangement)
         .sensoryFeedback(.selection, trigger: session.color)
@@ -110,13 +116,14 @@ struct BoardScreen: View {
         .sensoryFeedback(.success, trigger: saveTaps)
         .overlay(alignment: .top) { savedBadge }
         .overlay { historyFlashBadge }
+        .overlay { videoProgressBadge }
         .onChange(of: session.historyFlash.count) {
             GesturesTip().invalidate(reason: .actionPerformed)
             undoTaps += 1
             let text = session.historyFlash.text
             showFlash(text, symbol: text.hasPrefix("Redo") ? "arrow.uturn.forward" : "arrow.uturn.backward")
         }
-        .overlay(alignment: .bottom) { tipCards }
+        .overlay(alignment: .bottom) { if session.playback == nil { tipCards } }
         .alert(namingSave == .asNew ? "Save as New Play" : "Save Play", isPresented: namingBinding) {
             TextField("Name", text: $draftName)
             Button("Cancel", role: .cancel) { namingSave = nil }
@@ -365,6 +372,7 @@ struct BoardScreen: View {
             VStack(spacing: 4) {
                 CourtSwitch(selection: courtBinding, axis: .vertical)
                 rotateButton
+                playButton
                 moreMenu
                 saveButton
             }
@@ -472,11 +480,110 @@ struct BoardScreen: View {
                     onPrevious: { goToStep(session.currentStep - 1) },
                     onNext: { goToStep(session.currentStep + 1) },
                     onAdd: { addStep() },
-                    onGo: { goToStep($0) })
+                    onGo: { goToStep($0) },
+                    onPlay: { play() })
+    }
+
+    /// Renders the play (every step, animated) to an MP4 and opens the share sheet.
+    private func shareVideo() {
+        guard videoTask == nil else { return }
+        let steps = session.allSteps, mode = session.courtMode, left = session.halfBasketLeft
+        let name = session.activePlayName
+        videoProgress = 0
+        videoTask = Task {
+            defer { videoTask = nil; videoProgress = nil }
+            do {
+                let url = try await PlayVideoExporter.export(steps: steps, mode: mode, halfBasketLeft: left, name: name) { p in
+                    videoProgress = p
+                }
+                sharing = ShareItem(videoURL: url, title: name ?? "Quick Draw play")
+            } catch is CancellationError {
+            } catch {
+                showFlash("Couldn’t make the video", symbol: "exclamationmark.triangle")
+            }
+        }
+    }
+
+    @ViewBuilder private var videoProgressBadge: some View {
+        if let p = videoProgress {
+            HStack(spacing: 12) {
+                ProgressView(value: p).frame(width: 120).tint(QD.accent)
+                Text("Making video…")
+                    .font(QD.Typeface.badge)
+                    .foregroundStyle(QD.textPrimary)
+                Button("Cancel") { videoTask?.cancel() }
+                    .font(QD.Typeface.badge)
+                    .tint(QD.accent)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .background(Capsule().fill(.regularMaterial))
+            .overlay(Capsule().strokeBorder(QD.hairline, lineWidth: 0.5))
+            .transition(.scale(scale: 0.9).combined(with: .opacity))
+        }
+    }
+
+    private func play() {
+        thicknessFor = nil
+        withAnimation(.easeInOut(duration: 0.25)) { session.play() }
+    }
+
+    private func stopPlaying() {
+        withAnimation(.easeInOut(duration: 0.25)) { session.stopPlayback() }
+    }
+
+    /// ▶ for layouts whose step pill has no room for it (the folded Duo's glass menu).
+    @ViewBuilder private var playButton: some View {
+        if session.stepCount > 1 {
+            ToolIconButton(systemName: "play.fill", label: "Play the play", size: QD.Metrics.compactControl) { play() }
+                .foregroundStyle(QD.accent)
+        }
+    }
+
+    /// While the play runs: tap the board to pause or resume; a bar to scrub, see the step, and close.
+    @ViewBuilder private var playbackOverlay: some View {
+        if let pb = session.playback {
+            ZStack(alignment: .bottom) {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture { session.togglePlaybackPaused() }
+                    .accessibilityHidden(true)
+                HStack(spacing: 10) {
+                    ToolIconButton(systemName: "xmark", label: "Close", size: QD.Metrics.compactControl) { stopPlaying() }
+                    ToolIconButton(systemName: pb.paused ? (pb.time >= pb.duration ? "arrow.counterclockwise" : "play.fill")
+                                                         : "pause.fill",
+                                   label: pb.paused ? "Play" : "Pause", size: QD.Metrics.compactControl) {
+                        session.togglePlaybackPaused()
+                    }
+                    Slider(value: Binding(get: { pb.time }, set: { session.seekPlayback(to: $0) }),
+                           in: 0...max(pb.duration, 0.01))
+                        .tint(QD.accent)
+                        .frame(minWidth: 120)
+                        .accessibilityLabel("Play position")
+                    Text("Step \(pb.step + 1) of \(session.stepCount)")
+                        .font(.system(size: 13, weight: .semibold, design: .rounded).monospacedDigit())
+                        .foregroundStyle(QD.textPrimary)
+                        .fixedSize()
+                    ToolIconButton(systemName: "square.and.arrow.up", label: "Share as video",
+                                   isEnabled: videoTask == nil, size: QD.Metrics.compactControl) { shareVideo() }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .glassEffect(.regular, in: Capsule())
+                .frame(maxWidth: 560)
+                .padding(.horizontal, 12)
+                .padding(.bottom, 24)
+            }
+            .transition(.opacity)
+        }
     }
 
     /// Press and hold any step control: manage steps in one place.
     @ViewBuilder private var stepMenu: some View {
+        if session.stepCount > 1 {
+            Button { play() } label: { Label("Play", systemImage: "play.fill") }
+            Button { shareVideo() } label: { Label("Share as Video", systemImage: "play.rectangle") }
+        }
         Button { addStep() } label: { Label("Next Step", systemImage: "plus") }
         Button { changeStep { session.duplicateCurrentStep() } } label: {
             Label("Duplicate This Step", systemImage: "plus.square.on.square")
@@ -506,11 +613,13 @@ struct BoardScreen: View {
     }
 
     private var stepPill: some View {
+        // The folded Duo's row is tight: its ▶ lives in the glass menu instead.
         StepPill(index: session.currentStep, count: session.stepCount,
                  onPrevious: { goToStep(session.currentStep - 1) },
                  onNext: { goToStep(session.currentStep + 1) },
                  onAdd: { addStep() },
-                 onGo: { goToStep($0) })
+                 onGo: { goToStep($0) },
+                 onPlay: arrangement == .foldedPortrait ? nil : { play() })
             .contextMenu { stepMenu }
     }
 
@@ -662,6 +771,8 @@ struct BoardScreen: View {
                     share(session.allSteps, mode: session.courtMode, name: session.activePlayName)
                 } label: { Label(session.stepCount > 1 ? "Share Images" : "Share Image", systemImage: "square.and.arrow.up") }
                 .disabled(session.allSteps.allSatisfy { $0.strokes.isEmpty })
+                Button { shareVideo() } label: { Label("Share as Video", systemImage: "play.rectangle") }
+                    .disabled(session.allSteps.allSatisfy { $0.strokes.isEmpty } || videoTask != nil)
                 if session.activePlayID != nil {
                     Button {
                         draftName = PlayNaming.duplicateName(of: session.activePlayName ?? "Play")

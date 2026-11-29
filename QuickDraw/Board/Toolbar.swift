@@ -184,6 +184,8 @@ struct StepButtons: View {
     let onNext: () -> Void
     let onAdd: () -> Void
     var onGo: (Int) -> Void = { _ in }
+    /// Shown as ▶ before the steps when the play has more than one (nil where there's no room for it).
+    var onPlay: (() -> Void)? = nil
 
     static let maxDots = 5
     private var onLast: Bool { index >= count - 1 }
@@ -192,6 +194,11 @@ struct StepButtons: View {
         if count <= 1 {
             nextStepButton
         } else {
+            if let onPlay {
+                ToolIconButton(systemName: "play.fill", label: "Play the play", size: size * 0.85, action: onPlay)
+                    .foregroundStyle(QD.accent)
+                    .accessibilityHint("Runs every step: players move along their lines.")
+            }
             ToolIconButton(systemName: axis == .horizontal ? "chevron.left" : "chevron.up", label: "Previous step",
                            isEnabled: index > 0, size: size * 0.8, action: onPrevious)
             position
@@ -263,11 +270,12 @@ struct StepPill: View {
     let onNext: () -> Void
     let onAdd: () -> Void
     var onGo: (Int) -> Void = { _ in }
+    var onPlay: (() -> Void)? = nil
 
     var body: some View {
         HStack(spacing: 0) {
             StepButtons(index: index, count: count, size: QD.Metrics.compactControl,
-                        onPrevious: onPrevious, onNext: onNext, onAdd: onAdd, onGo: onGo)
+                        onPrevious: onPrevious, onNext: onNext, onAdd: onAdd, onGo: onGo, onPlay: onPlay)
         }
         .padding(.horizontal, 4)
         .padding(.vertical, 2)

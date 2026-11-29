@@ -8,19 +8,25 @@ import UIKit
 enum PlayExporter {
     static let longEdge: CGFloat = 2048
 
-    static func image(canonical: PKDrawing, mode: CourtMode, halfBasketLeft: Bool, name: String?) -> UIImage {
+    /// `longEdge`: pixels on the court's long edge (video uses less). Sizes are kept even for video encoders.
+    static func image(canonical: PKDrawing, mode: CourtMode, halfBasketLeft: Bool, name: String?,
+                      longEdge: CGFloat = PlayExporter.longEdge) -> UIImage {
         let region = CourtSpace.region(for: mode).insetBy(dx: -18, dy: -18)
         // Same orientation as the board: a half court shows basket-up unless the coach turned it.
         let rotated = mode == .half && !halfBasketLeft
         let courtSize = rotated ? CGSize(width: region.height, height: region.width) : region.size
         let scale = longEdge / max(courtSize.width, courtSize.height)
-        let courtPx = CGSize(width: (courtSize.width * scale).rounded(), height: (courtSize.height * scale).rounded())
-        let caption: CGFloat = 112
+        func even(_ v: CGFloat) -> CGFloat { (v / 2).rounded() * 2 }
+        let courtPx = CGSize(width: even(courtSize.width * scale), height: even(courtSize.height * scale))
+        let k = longEdge / PlayExporter.longEdge // type and margins scale with the image
+        let caption: CGFloat = even(112 * k)
         let size = CGSize(width: courtPx.width, height: courtPx.height + caption)
 
+        // Player numbers read upright in the picture, whichever way the court was turned when they were drawn.
+        let upright = PlayerDigits.reoriented(canonical, turned: rotated) ?? canonical
         var ink: UIImage?
         UITraitCollection(userInterfaceStyle: .light).performAsCurrent {
-            ink = canonical.image(from: region, scale: scale)
+            ink = upright.image(from: region, scale: scale)
         }
         let theme = BoardTheme.light
         let format = UIGraphicsImageRendererFormat()
@@ -62,22 +68,22 @@ enum PlayExporter {
             UIColor(hex: 0xF2F0E9).setFill()
             ctx.fill(bar)
             UIColor.black.withAlphaComponent(0.08).setFill()
-            ctx.fill(CGRect(x: 0, y: bar.minY, width: size.width, height: 2))
+            ctx.fill(CGRect(x: 0, y: bar.minY, width: size.width, height: max(1, 2 * k)))
             let title = (name?.isEmpty == false ? name! : "Quick Draw play") as NSString
             let titleAttrs: [NSAttributedString.Key: Any] = [
-                .font: UIFont.systemFont(ofSize: 44, weight: .semibold),
+                .font: UIFont.systemFont(ofSize: 44 * k, weight: .semibold),
                 .foregroundColor: UIColor(hex: 0x222420),
             ]
             let brandAttrs: [NSAttributedString.Key: Any] = [
-                .font: UIFont.systemFont(ofSize: 32, weight: .heavy).withTraits(.traitItalic),
+                .font: UIFont.systemFont(ofSize: 32 * k, weight: .heavy).withTraits(.traitItalic),
                 .foregroundColor: UIColor(hex: 0xD65A30),
             ]
             let brand = "QUICK DRAW" as NSString
             let brandSize = brand.size(withAttributes: brandAttrs)
-            let margin: CGFloat = 48
+            let margin: CGFloat = 48 * k
             brand.draw(at: CGPoint(x: size.width - margin - brandSize.width, y: bar.midY - brandSize.height / 2),
                        withAttributes: brandAttrs)
-            let titleRect = CGRect(x: margin, y: bar.midY - 28, width: size.width - margin * 3 - brandSize.width, height: 56)
+            let titleRect = CGRect(x: margin, y: bar.midY - 28 * k, width: size.width - margin * 3 - brandSize.width, height: 56 * k)
             let style = NSMutableParagraphStyle()
             style.lineBreakMode = .byTruncatingTail
             var attrs = titleAttrs
