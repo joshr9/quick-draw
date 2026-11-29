@@ -278,4 +278,15 @@ private final class Board {
         // All inside the half court.
         #expect(m.players.allSatisfy { CourtGeometry.courtRect.contains($0.center) && $0.center.x < CourtGeometry.halfCourtLineX })
     }
+
+    @Test func everyFormationFitsTheHalfCourtWithDefense() {
+        let ink = PKInk(.pen, color: .black)
+        for f in Formation.allCases {
+            let m = PlayMarks(PKDrawing(strokes: f.strokes(defense: true, unitsPerPoint: 1.1, penWidth: 7, offenseInk: ink,
+                                                           defenseInk: ink, turned: false)))
+            #expect(m.players.count == 10, "\(f.name)")
+            #expect(m.players.allSatisfy { CourtGeometry.courtRect.contains($0.center) && $0.center.x < CourtGeometry.halfCourtLineX },
+                    "\(f.name)")
+        }
+    }
 }

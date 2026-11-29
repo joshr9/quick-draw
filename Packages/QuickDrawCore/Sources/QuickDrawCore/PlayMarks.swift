@@ -355,13 +355,15 @@ extension PlayMarks {
 
 /// Common half-court sets, placed numbered 1–5 with the ball at the point (and, optionally, a defender on each).
 public enum Formation: String, CaseIterable, Identifiable, Sendable {
-    case fiveOut, oneFourHigh, horns, box, oneThreeOne
+    case fiveOut, fourOutOneIn, oneFourHigh, horns, box, oneThreeOne, zoneHighLow
 
     public var id: String { rawValue }
 
     public var name: String {
         switch self {
         case .fiveOut: "5-Out"
+        case .fourOutOneIn: "4-Out 1-In"
+        case .zoneHighLow: "3-Out vs 2-3 Zone"
         case .oneFourHigh: "1-4 High"
         case .horns: "Horns"
         case .box: "Box"
@@ -373,6 +375,10 @@ public enum Formation: String, CaseIterable, Identifiable, Sendable {
     var spots: [(along: CGFloat, across: CGFloat)] {
         switch self {
         case .fiveOut: [(30, 0), (22, -17), (22, 17), (4, -21), (4, 21)]
+        // Two spread wide (the top of the key left open), two in the corners, one in the paint.
+        case .fourOutOneIn: [(24, -15), (24, 15), (4, -21), (4, 21), (8, 0)]
+        // Against a 2-3: point and two wings, 4 at the high post (an elbow), 5 on the opposite low block.
+        case .zoneHighLow: [(30, 0), (21, -18), (21, 18), (19, -6), (7, 7)]
         case .oneFourHigh: [(30, 0), (21, -19), (21, 19), (19, -7), (19, 7)]
         case .horns: [(30, 0), (3, -21), (3, 21), (19, -7), (19, 7)]
         case .box: [(30, 0), (19, -7), (19, 7), (7, -7), (7, 7)]
@@ -380,10 +386,20 @@ public enum Formation: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
+    /// A zone's own defensive spots (X1–X5), or nil for man-to-man (a defender a step toward the basket from each man).
+    var zoneSpots: [(along: CGFloat, across: CGFloat)]? {
+        switch self {
+        // 2-3 zone: two up top, three across the back.
+        case .zoneHighLow: [(22, -10), (22, 10), (9, -14), (9, 14), (8.5, 0)]
+        default: nil
+        }
+    }
+
     /// Court-space spot for player `i` (0-based), at the left (basket) end.
-    func point(_ i: Int) -> CGPoint {
+    func point(_ i: Int) -> CGPoint { Self.court(spots[i]) }
+
+    static func court(_ s: (along: CGFloat, across: CGFloat)) -> CGPoint {
         let r = CourtGeometry.courtRect
-        let s = spots[i]
         return CGPoint(x: r.minX + s.along * 12, y: r.midY + s.across * 12)
     }
 
@@ -416,9 +432,11 @@ public enum Formation: String, CaseIterable, Identifiable, Sendable {
                                               group: Date(timeIntervalSinceReferenceDate: base + 0.5)))
             }
             guard defense else { continue }
-            // A defender a step toward the basket from each man.
-            let toward = (basket - c).normalized
-            let dc = c + toward * 46
+            // Man-to-man: a defender a step toward the basket from each man; a post player (too close to the
+            // basket for that) is played a step toward the ball. A zone: its own spots.
+            let manSpot = c.distance(to: basket) < 100 ? c + (point(0) - c).normalized * 46
+                                                        : c + (basket - c).normalized * 46
+            let dc = zoneSpots.map { Self.court($0[i]) } ?? manSpot
             let h = StrokeCleanup.playerSizePoints * u / 2 * 0.85
             let dDate = Date(timeIntervalSinceReferenceDate: base + 1 + Double(i) * 0.001)
             let x1 = StrokeCleanup.makeStroke(along: [dc + CGPoint(x: -h, y: -h), dc + CGPoint(x: h, y: h)], ink: defenseInk,
