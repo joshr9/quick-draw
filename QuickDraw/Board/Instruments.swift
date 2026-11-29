@@ -157,6 +157,8 @@ struct InstrumentSlot: View {
 struct ThicknessSwitch: View {
     @Binding var width: PenWidth
     let axis: Axis
+    /// The ink in hand, so the selected dot previews the line it will draw.
+    var color: Color = QD.accent
     @Namespace private var knob
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let step: CGFloat = 38 // + 3 pt padding each side = 44 pt touch height
@@ -175,7 +177,9 @@ struct ThicknessSwitch: View {
                             .frame(width: 30, height: 30)
                     }
                     Circle()
-                        .fill(w == width ? QD.accent : QD.textPrimary.opacity(0.75))
+                        .fill(w == width ? color : QD.textPrimary.opacity(0.75))
+                        .overlay(Circle().strokeBorder(QD.textPrimary.opacity(w == width ? 0.25 : 0), lineWidth: 0.5))
+                        .animation(.easeOut(duration: 0.2), value: color)
                         .frame(width: w.dot, height: w.dot)
                 }
                 .frame(width: step, height: step)

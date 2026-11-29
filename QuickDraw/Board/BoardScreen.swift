@@ -55,6 +55,8 @@ struct BoardScreen: View {
     private let stepsTip = StepsTip()
 
     private var theme: BoardTheme { BoardTheme(colorScheme) }
+    /// The selected marker's ink as it appears on this board (grey while the eraser is in hand).
+    private var inkPreview: Color { session.erasing ? QD.textSecondary : Color(theme.color(for: session.color)) }
 
     private enum Arrangement: Hashable {
         /// iPhone portrait: court switch + history on top, tray at the bottom, basket-up half court.
@@ -423,7 +425,7 @@ struct BoardScreen: View {
             session.erasing.toggle()
         }
         PillDivider(axis: axis)
-        ThicknessSwitch(width: $session.penWidth, axis: axis)
+        ThicknessSwitch(width: $session.penWidth, axis: axis, color: inkPreview)
     }
 
     /// Large screens: markers and eraser only. Tapping the marker already in hand opens its thickness.
@@ -443,7 +445,7 @@ struct BoardScreen: View {
             .accessibilityHint(selected ? "Double-tap to change thickness." : "")
             .popover(isPresented: Binding(get: { thicknessFor == ink }, set: { if !$0 { thicknessFor = nil } }),
                      arrowEdge: axis == .vertical ? .trailing : .bottom) {
-                ThicknessSwitch(width: $session.penWidth, axis: .horizontal)
+                ThicknessSwitch(width: $session.penWidth, axis: .horizontal, color: inkPreview)
                     .padding(10)
                     .presentationCompactAdaptation(.popover)
             }
