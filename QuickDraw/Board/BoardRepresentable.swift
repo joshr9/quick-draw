@@ -29,6 +29,15 @@ struct BoardRepresentable: UIViewRepresentable {
             // The coach found player markers on their own: that tip has done its job.
             if what.contains(where: { $0.contains("player") }) { PlayersTip().invalidate(reason: .actionPerformed) }
         }
+        host.onHistoryGesture = { [weak session] redo, did in
+            DispatchQueue.main.async { session?.historyGestureDidFire(redo: redo, did: did) }
+        }
+        host.onPencilSwitchEraser = { [weak session] in
+            DispatchQueue.main.async { session?.erasing.toggle() }
+        }
+        host.onPencilNextColor = { [weak session] in
+            DispatchQueue.main.async { session?.nextColor() }
+        }
         host.onHingeChanged = { [weak session] hasHinge in
             DispatchQueue.main.async { if session?.isFoldable != hasHinge { session?.isFoldable = hasHinge } }
         }
@@ -37,6 +46,11 @@ struct BoardRepresentable: UIViewRepresentable {
             DispatchQueue.main.async { session?.hiddenMarks = n }
         }
         host.fitRectInWindow = fitRect
+        // VoiceOver: the finger-tap gestures as actions on the board.
+        host.canvas.accessibilityCustomActions = [
+            UIAccessibilityCustomAction(name: "Undo") { [weak session] _ in session?.undo(); return true },
+            UIAccessibilityCustomAction(name: "Redo") { [weak session] _ in session?.redo(); return true },
+        ]
         host.load(canonical: session.drawing)
         host.setTool(session.tool(for: theme))
         host.cleanupEnabled = session.autoClean

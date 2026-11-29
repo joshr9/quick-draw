@@ -37,6 +37,7 @@ struct BoardScreen: View {
     /// One tip at a time, in this order.
     @State private var tips = TipGroup(.ordered) {
         PlayersTip()
+        GesturesTip()
         SaveTip()
         StepsTip()
         TuckMenuTip()
@@ -48,6 +49,9 @@ struct BoardScreen: View {
     private enum DiscardAction { case newDrawing, open(Play) }
     @State private var clearTaps = 0
     @State private var stepTaps = 0
+    /// Large screens: the marker whose thickness picker is open (tap the selected marker again).
+    @State private var thicknessFor: InkColor?
+    @State private var flash: String?
     private let stepsTip = StepsTip()
 
     private var theme: BoardTheme { BoardTheme(colorScheme) }
@@ -98,6 +102,16 @@ struct BoardScreen: View {
         .sensoryFeedback(.impact(flexibility: .rigid, intensity: 0.7), trigger: session.courtMode)
         .sensoryFeedback(.success, trigger: saveTaps)
         .overlay(alignment: .top) { savedBadge }
+        .overlay { historyFlashBadge }
+        .onChange(of: session.historyFlash.count) {
+            GesturesTip().invalidate(reason: .actionPerformed)
+            undoTaps += 1
+            withAnimation(.snappy(duration: 0.15)) { flash = session.historyFlash.text }
+            let shown = session.historyFlash.count
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
+                if session.historyFlash.count == shown { withAnimation(.easeOut(duration: 0.25)) { flash = nil } }
+            }
+        }
         .overlay(alignment: .bottom) { tipCards }
         .alert(namingSave == .asNew ? "Save as New Play" : "Save Play", isPresented: namingBinding) {
             TextField("Name", text: $draftName)
@@ -235,10 +249,9 @@ struct BoardScreen: View {
             VStack(spacing: 0) {
                 fitArea(.large)
                     .padding(.top, gap)
+                // Undo and redo are finger taps; thickness lives inside the selected marker.
                 ToolPill(axis: .horizontal) {
-                    trayContents(.horizontal)
-                    PillDivider(axis: .horizontal)
-                    historyButtons(includeClear: true, size: QD.Metrics.compactControl)
+                    markerSlots(.horizontal)
                     PillDivider(axis: .horizontal)
                     stepButtons(size: QD.Metrics.compactControl)
                     PillDivider(axis: .horizontal)
@@ -256,15 +269,17 @@ struct BoardScreen: View {
                     .padding(.top, max(insets.top, 16))
                     .padding(.bottom, max(insets.bottom, 16))
                     .padding(.leading, max(insets.leading, 8))
+                // Undo and redo are finger taps; thickness lives inside the selected marker. The markers sit in
+                // the lower third, where the thumb of the hand holding the device rests (not down in the corner).
                 VStack(spacing: 12) {
                     ToolPill(axis: .vertical) {
                         saveButton
                         moreMenu
                     }
                     Spacer(minLength: 12)
-                    ToolPill(axis: .vertical) { historyButtons(includeClear: false) }
                     ToolPill(axis: .vertical) { VStack(spacing: 0) { stepButtons(size: QD.Metrics.compactControl) } }
-                    ToolPill(axis: .vertical) { trayContentsBottomUp }
+                    ToolPill(axis: .vertical) { markerSlots(.vertical, bottomUp: true) }
+                    Spacer(minLength: 12).frame(maxHeight: 150)
                 }
                 .padding(.top, max(insets.top, 16))
                 .padding(.bottom, max(insets.bottom, 16))
@@ -325,7 +340,8 @@ struct BoardScreen: View {
     /// a popover swallows the next touch to dismiss itself, which ate the first line of a coach's X.
     private var tipCards: some View {
         VStack(spacing: 8) {
-            if let tip = tips.currentTip, arrangement == .foldedPortrait || !(tip is TuckMenuTip) {
+            if let tip = tips.currentTip, arrangement == .foldedPortrait || !(tip is TuckMenuTip),
+               isLarge || !(tip is GesturesTip) {
                 TipView(tip)
             }
         }
@@ -407,20 +423,29 @@ struct BoardScreen: View {
         ThicknessSwitch(width: $session.penWidth, axis: axis)
     }
 
-    /// The tray for a side rail, ordered for the thumb: thickness on top, then the eraser, then the markers with
-    /// the first (most used) one lowest.
-    @ViewBuilder private var trayContentsBottomUp: some View {
-        ThicknessSwitch(width: $session.penWidth, axis: .vertical)
-        PillDivider(axis: .vertical)
-        InstrumentSlot(kind: .eraser(dark: theme == .dark), label: "Eraser", selected: session.erasing, axis: .vertical) {
-            session.erasing.toggle()
-        }
-        ForEach(InkColor.allCases.reversed()) { ink in
+    /// Large screens: markers and eraser only. Tapping the marker already in hand opens its thickness.
+    /// `bottomUp` puts the first (most used) marker lowest, for a side rail.
+    @ViewBuilder private func markerSlots(_ axis: Axis, bottomUp: Bool = false) -> some View {
+        let inks = bottomUp ? Array(InkColor.allCases.reversed()) : InkColor.allCases
+        let eraser = InstrumentSlot(kind: .eraser(dark: theme == .dark), label: "Eraser", selected: session.erasing,
+                                    axis: axis) { session.erasing.toggle() }
+        if bottomUp { eraser }
+        ForEach(inks) { ink in
+            let selected = !session.erasing && session.color == ink
             InstrumentSlot(kind: .marker(theme.color(for: ink)), label: "\(ink.accessibilityName) marker",
-                           selected: !session.erasing && session.color == ink, axis: .vertical) {
-                session.selectColor(ink)
+                           selected: selected, axis: axis) {
+                if selected { thicknessFor = ink } else { session.selectColor(ink) }
+            }
+            .accessibilityValue(selected ? session.penWidth.label : "")
+            .accessibilityHint(selected ? "Double-tap to change thickness." : "")
+            .popover(isPresented: Binding(get: { thicknessFor == ink }, set: { if !$0 { thicknessFor = nil } }),
+                     arrowEdge: axis == .vertical ? .trailing : .bottom) {
+                ThicknessSwitch(width: $session.penWidth, axis: .horizontal)
+                    .padding(10)
+                    .presentationCompactAdaptation(.popover)
             }
         }
+        if !bottomUp { eraser }
     }
 
     @ViewBuilder private func historyButtons(includeClear: Bool, size: CGFloat? = nil) -> some View {
@@ -511,6 +536,22 @@ struct BoardScreen: View {
         }
     }
 
+    /// "Undo" / "Redo" flashed in the middle of the board after a finger-tap gesture.
+    @ViewBuilder private var historyFlashBadge: some View {
+        if let text = flash {
+            Label(text, systemImage: text.hasPrefix("Redo") ? "arrow.uturn.forward" : "arrow.uturn.backward")
+                .font(QD.Typeface.badge)
+                .foregroundStyle(QD.textPrimary)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(Capsule().fill(.regularMaterial))
+                .overlay(Capsule().strokeBorder(QD.hairline, lineWidth: 0.5))
+                .transition(.scale(scale: 0.85).combined(with: .opacity))
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+    }
+
     @ViewBuilder private var savedBadge: some View {
         if let text = savedToast {
             Label(text, systemImage: "checkmark.circle.fill")
@@ -566,6 +607,15 @@ struct BoardScreen: View {
 
     private var moreMenu: some View {
         Menu {
+            if isLarge {
+                // The board's own gestures are two- and three-finger taps; these are for anyone who prefers buttons.
+                ControlGroup {
+                    Button { session.undo(); undoTaps += 1 } label: { Label("Undo", systemImage: "arrow.uturn.backward") }
+                        .disabled(!session.canUndo)
+                    Button { session.redo(); undoTaps += 1 } label: { Label("Redo", systemImage: "arrow.uturn.forward") }
+                        .disabled(!session.canRedo)
+                }
+            }
             Section(session.activePlayName ?? "Unsaved Drawing") {
                 Button { showingPlays = true } label: { Label("Playbook", systemImage: "rectangle.on.rectangle.angled") }
                 Button { request(.newDrawing) } label: { Label("New Drawing", systemImage: "square.and.pencil") }
@@ -587,15 +637,13 @@ struct BoardScreen: View {
                     Label("Delete Step \(session.currentStep + 1)", systemImage: "minus.square")
                 }
             }
-            if arrangement != .large { // the iPad dock has its own trash button
-                Button(role: .destructive) {
-                    session.clear()
-                    clearTaps += 1
-                } label: {
-                    Label("Clear Board", systemImage: "trash")
-                }
-                .disabled(session.drawing.strokes.isEmpty)
+            Button(role: .destructive) {
+                session.clear()
+                clearTaps += 1
+            } label: {
+                Label("Clear Board", systemImage: "trash")
             }
+            .disabled(session.drawing.strokes.isEmpty)
             Picker(selection: $courtStyle) {
                 ForEach(CourtStyle.allCases) { Label($0.label, systemImage: $0.systemImage).tag($0) }
             } label: {

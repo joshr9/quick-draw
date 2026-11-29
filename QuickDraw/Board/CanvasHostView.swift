@@ -127,6 +127,11 @@ final class CanvasHostView: UIView, PKCanvasViewDelegate {
     private var nearFloatingControl = false
     /// Reports what shape cleanup just did ("arrow", "player O", …), for first-run tips.
     var onCleanedUp: (([String]) -> Void)?
+    /// Two-finger tap (undo) or three-finger tap (redo) on the board; `did` is false when there was nothing to do.
+    var onHistoryGesture: ((_ redo: Bool, _ did: Bool) -> Void)?
+    /// Apple Pencil double-tap or squeeze, mapped from the coach's system preference.
+    var onPencilSwitchEraser: (() -> Void)?
+    var onPencilNextColor: (() -> Void)?
     /// Reports whether this device has a hinge (an iPhone Duo), as soon as UIKit knows.
     var onHingeChanged: ((Bool) -> Void)?
     /// Reports the drawing in the current theme's palette, and whether the coach changed it (a stroke, erase,
@@ -198,6 +203,8 @@ final class CanvasHostView: UIView, PKCanvasViewDelegate {
         observeHinge()
         let observer = TouchObserver { [weak self] point in self?.penMoved(to: point) }
         canvas.addGestureRecognizer(observer)
+        addHistoryGestures()
+        addInteraction(UIPencilInteraction(delegate: self))
     }
 
     /// Follows the pen so a floating control can step aside while ink passes near it. `nil` = lifted.
@@ -211,6 +218,40 @@ final class CanvasHostView: UIView, PKCanvasViewDelegate {
         guard near != nearFloatingControl else { return }
         nearFloatingControl = near
         onNearFloatingControl?(near)
+    }
+
+    /// Two fingers tap: undo. Three: redo. A second finger landing cancels the finger stroke the first one began
+    /// (so the tap leaves no dot behind); a Pencil stroke is never cancelled this way, so a resting palm is safe.
+    private func addHistoryGestures() {
+        let canceller = MultiTouchCanceller { [weak self] in
+            guard let self else { return }
+            let draw = self.canvas.drawingGestureRecognizer
+            draw.isEnabled = false
+            draw.isEnabled = true
+        }
+        canvas.addGestureRecognizer(canceller)
+        let three = UITapGestureRecognizer(target: self, action: #selector(threeFingerTap))
+        three.numberOfTouchesRequired = 3
+        let two = UITapGestureRecognizer(target: self, action: #selector(twoFingerTap))
+        two.numberOfTouchesRequired = 2
+        two.require(toFail: three)
+        for g in [two, three] {
+            g.cancelsTouchesInView = false
+            g.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+            canvas.addGestureRecognizer(g)
+        }
+    }
+
+    @objc private func twoFingerTap() {
+        guard canvas.undoManager?.canUndo == true else { onHistoryGesture?(false, false); return }
+        undo()
+        onHistoryGesture?(false, true)
+    }
+
+    @objc private func threeFingerTap() {
+        guard canvas.undoManager?.canRedo == true else { onHistoryGesture?(true, false); return }
+        redo()
+        onHistoryGesture?(true, true)
     }
 
     private func observeHinge() {
@@ -736,6 +777,68 @@ final class CanvasHostView: UIView, PKCanvasViewDelegate {
             self.applyCleanup(d)
         }
     }
+}
+
+// MARK: - Apple Pencil
+
+extension CanvasHostView: UIPencilInteractionDelegate {
+    func pencilInteraction(_ interaction: UIPencilInteraction, didReceiveTap tap: UIPencilInteraction.Tap) {
+        perform(UIPencilInteraction.preferredTapAction)
+    }
+
+    func pencilInteraction(_ interaction: UIPencilInteraction, didReceiveSqueeze squeeze: UIPencilInteraction.Squeeze) {
+        guard squeeze.phase == .ended else { return }
+        perform(UIPencilInteraction.preferredSqueezeAction)
+    }
+
+    /// Follows the coach's own Pencil setting: switching tools toggles the eraser; a palette action steps to the
+    /// next marker color (the board has no palette to show).
+    private func perform(_ action: UIPencilPreferredAction) {
+        switch action {
+        case .switchEraser, .switchPrevious: onPencilSwitchEraser?()
+        case .showColorPalette, .showInkAttributes, .showContextualPalette: onPencilNextColor?()
+        default: break
+        }
+    }
+}
+
+/// Fires once when a second finger joins a finger touch on the canvas (the start of a multi-finger tap), so the
+/// stroke the first finger began can be cancelled. Never claims touches, and ignores the Pencil entirely.
+private final class MultiTouchCanceller: UIGestureRecognizer, UIGestureRecognizerDelegate {
+    private let onMultiTouch: () -> Void
+    private var fired = false
+
+    init(onMultiTouch: @escaping () -> Void) {
+        self.onMultiTouch = onMultiTouch
+        super.init(target: nil, action: nil)
+        cancelsTouchesInView = false
+        delaysTouchesBegan = false
+        delaysTouchesEnded = false
+        delegate = self
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        let all = event.allTouches ?? touches
+        if all.contains(where: { $0.type == .pencil }) { return }
+        if !fired, all.filter({ $0.phase != .ended && $0.phase != .cancelled }).count >= 2 {
+            fired = true
+            onMultiTouch()
+        }
+    }
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) { finish(event) }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { finish(event) }
+
+    private func finish(_ event: UIEvent) {
+        let active = (event.allTouches ?? []).filter { $0.phase != .ended && $0.phase != .cancelled }
+        if active.isEmpty {
+            fired = false
+            state = .failed
+        }
+    }
+
+    override func reset() { fired = false }
+
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
 }
 
 /// Watches touches on the canvas without ever claiming them (PencilKit keeps drawing), reporting the finger or

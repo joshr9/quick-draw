@@ -273,6 +273,22 @@ final class BoardSession {
         erasing = false
     }
 
+    /// A gesture undid or redid something: the board flashes which. (`count` changes on every gesture.)
+    private(set) var historyFlash: (text: String, count: Int) = ("", 0)
+
+    func historyGestureDidFire(redo: Bool, did: Bool) {
+        let text = redo ? "Redo" : "Undo"
+        historyFlash = (did ? text : "Nothing to \(text.lowercased())", historyFlash.count + 1)
+        refreshUndoState()
+    }
+
+    /// Apple Pencil palette action: the next marker color.
+    func nextColor() {
+        let all = InkColor.allCases
+        let i = all.firstIndex(of: color) ?? 0
+        selectColor(all[(i + 1) % all.count])
+    }
+
     func undo() { host?.undo() }
     func redo() { host?.redo() }
     func clear() { host?.clear() }

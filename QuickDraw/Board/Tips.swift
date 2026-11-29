@@ -48,3 +48,12 @@ struct StepsTip: Tip {
         #Rule(QDTips.drew) { $0.donations.count >= 10 }
     }
 }
+
+struct GesturesTip: Tip {
+    var title: Text { Text("Undo with two fingers") }
+    var message: Text? { Text("Tap the board with two fingers to undo, three to redo. Tap your marker again to change its thickness.") }
+    var image: Image? { Image(systemName: "hand.tap") }
+    var rules: [Rule] {
+        #Rule(QDTips.drew) { $0.donations.count >= 3 }
+    }
+}
