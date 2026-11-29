@@ -60,17 +60,25 @@ struct BoardScreen: View {
         case foldedPortrait
         /// iPhone landscape / folded Duo on its side: court switch leading; history + tray trailing.
         case phoneLandscape
-        /// iPad or unfolded Duo: one bottom tray; history beside the status indicators when there's a strip.
+        /// iPad or unfolded Duo held sideways: one dock below the court.
         case large
+        /// iPad or unfolded Duo held upright: the court stands up and height is what limits it, so the dock
+        /// becomes a rail down the side and the court gets the full height.
+        case largeTall
     }
+
+    /// The screen is taller than wide.
+    @State private var isTall = false
 
     private var arrangement: Arrangement {
         switch placement {
         case .compact: session.isFoldable ? .foldedPortrait : .phonePortrait
         case .sideRails: .phoneLandscape
-        case .expanded: .large
+        case .expanded: isTall ? .largeTall : .large
         }
     }
+
+    private var isLarge: Bool { arrangement == .large || arrangement == .largeTall }
 
     var body: some View {
         ZStack {
@@ -131,6 +139,7 @@ struct BoardScreen: View {
         .sensoryFeedback(.impact(weight: .medium), trigger: clearTaps)
         .sensoryFeedback(.selection, trigger: stepTaps)
         .onChange(of: placement, initial: true) { session.isLandscape = placement == .sideRails }
+        .onGeometryChange(for: Bool.self) { $0.size.height > $0.size.width } action: { isTall = $0 }
     }
 
     /// The space the court is fitted into, measured and handed to the board. Everything around it is still
@@ -239,6 +248,25 @@ struct BoardScreen: View {
                 .padding(.top, gap)
                 .padding(.bottom, max(insets.bottom - 20, 6))
             }
+        case .largeTall:
+            HStack(spacing: 0) {
+                fitArea(.largeTall)
+                    .padding(.top, max(insets.top, 16))
+                    .padding(.bottom, max(insets.bottom, 16))
+                    .padding(.leading, max(insets.leading, 8))
+                ToolPill(axis: .vertical) {
+                    trayContents(.vertical)
+                    PillDivider(axis: .vertical)
+                    historyButtons(includeClear: true, size: QD.Metrics.compactControl)
+                    PillDivider(axis: .vertical)
+                    VStack(spacing: 0) { stepButtons(size: QD.Metrics.compactControl) }
+                    PillDivider(axis: .vertical)
+                    moreMenu
+                    saveButton
+                }
+                .padding(.leading, 8)
+                .padding(.trailing, max(insets.trailing, 10))
+            }
         }
     }
 
@@ -300,7 +328,7 @@ struct BoardScreen: View {
         .tipBackground(QD.elevated)
         .frame(maxWidth: 380)
         .padding(.horizontal, 16)
-        .padding(.bottom, arrangement == .phoneLandscape ? 12 : 118)
+        .padding(.bottom, arrangement == .phoneLandscape ? 12 : arrangement == .largeTall ? 28 : 118)
     }
 
     /// Folded Duo: the menu as one floating glass column over the court's edge.
@@ -539,7 +567,7 @@ struct BoardScreen: View {
                     Label("Delete Step \(session.currentStep + 1)", systemImage: "minus.square")
                 }
             }
-            if arrangement != .large {
+            if !isLarge {
                 Button(role: .destructive) {
                     session.clear()
                     clearTaps += 1
