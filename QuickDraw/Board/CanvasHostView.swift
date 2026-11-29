@@ -190,6 +190,10 @@ final class CanvasHostView: UIView, PKCanvasViewDelegate {
         canvas.showsHorizontalScrollIndicator = false
         canvas.contentInsetAdjustmentBehavior = .never
         canvas.delegate = self
+        // iOS 26 softens scroll-view edges with a blur; on a board that blurred the court lines near the edges.
+        for edge in [canvas.topEdgeEffect, canvas.bottomEdgeEffect, canvas.leftEdgeEffect, canvas.rightEdgeEffect] {
+            edge.isHidden = true
+        }
         canvas.accessibilityLabel = "Basketball court drawing board"
         canvas.accessibilityHint = "Draw with one finger or Apple Pencil."
         observeHinge()
@@ -501,12 +505,13 @@ final class CanvasHostView: UIView, PKCanvasViewDelegate {
         guard fit > 0 else { return }
         let shown = layout.rotated ? CGSize(width: layout.boardSize.height, height: layout.boardSize.width) : layout.boardSize
         // Half court hangs from the top (basket up) so spare floor falls below the half-court line; a
-        // basket-left half court sits against the leading edge so unfolding continues it to the right.
+        // basket-left half court sits against the leading edge so unfolding continues it to the right, centered
+        // top to bottom like the open court.
         let courtCenter: CGPoint
         if mode == .half && !halfBasketLeft {
             courtCenter = CGPoint(x: available.midX, y: available.minY + shown.height / 2)
         } else if mode == .half {
-            courtCenter = CGPoint(x: available.minX + shown.width / 2, y: available.minY + shown.height / 2)
+            courtCenter = CGPoint(x: available.minX + shown.width / 2, y: available.midY)
         } else {
             courtCenter = CGPoint(x: available.midX, y: available.midY)
         }

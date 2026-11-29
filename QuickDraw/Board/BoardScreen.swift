@@ -151,9 +151,10 @@ struct BoardScreen: View {
             // strip under the status indicators; only the marker tray sits below.
             ZStack(alignment: .topTrailing) {
                 VStack(spacing: 0) {
+                    // The court is centered in here, so this keeps the floor above it equal to the gap above the tray.
                     fitArea(.foldedPortrait)
                         .padding(.horizontal, 4)
-                        .padding(.top, insets.top + 16)
+                        .padding(.top, insets.top + 7)
                     tray(.horizontal)
                         .padding(.top, 6)
                         .padding(.bottom, max(insets.bottom - 20, 6))
@@ -200,9 +201,11 @@ struct BoardScreen: View {
             // iPad / unfolded Duo: the court runs edge to edge (baseline to baseline across the whole width, the
             // half-court line on the hinge); the status indicators sit over it. One dock below holds every tool.
             // No court switch: large screens always show the full court.
+            // Same gap above the court (clear of the rounded corners) as between the court and the dock.
+            let gap = max(insets.top, 16)
             VStack(spacing: 0) {
                 fitArea(.large)
-                    .padding(.top, insets.top)
+                    .padding(.top, gap)
                 ToolPill(axis: .horizontal) {
                     trayContents(.horizontal)
                     PillDivider(axis: .horizontal)
@@ -210,7 +213,7 @@ struct BoardScreen: View {
                     moreMenu
                     saveButton
                 }
-                .padding(.top, 4)
+                .padding(.top, gap)
                 .padding(.bottom, max(insets.bottom - 20, 6))
             }
         }
