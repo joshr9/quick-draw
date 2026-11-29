@@ -301,6 +301,12 @@ final class CanvasHostView: UIView, PKCanvasViewDelegate {
     /// Follows the pen so a floating control can step aside while ink passes near it. `nil` = lifted.
     private func penMoved(to point: CGPoint?) {
         moveEraserRing(to: point)
+        // The touch lifted. PencilKit doesn't always report the end of a quick Apple Pencil tap, which left the
+        // tap's dot sitting on the board (unrecognized) until the next stroke; the lift itself is enough.
+        if point == nil, toolInUse {
+            toolInUse = false
+            scheduleIdlePass()
+        }
         let near: Bool
         if let point, !floatingControlRectInWindow.isEmpty {
             near = floatingControlRectInWindow.insetBy(dx: -56, dy: -56).contains(point)
@@ -928,7 +934,16 @@ final class CanvasHostView: UIView, PKCanvasViewDelegate {
         guard !toolInUse else { return }
         let item = DispatchWorkItem { [weak self] in self?.runIdlePass() }
         idlePass = item
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: item)
+        // A tap (numbering a player, placing the ball) is handled at once so its dot hardly shows.
+        DispatchQueue.main.asyncAfter(deadline: .now() + (lastStrokeIsTap ? 0.02 : 0.12), execute: item)
+    }
+
+    /// The newest stroke is tap-sized (a dot), not a line.
+    private var lastStrokeIsTap: Bool {
+        guard canvas.drawing.strokes.count > processedCount, let s = canvas.drawing.strokes.last else { return false }
+        let b = s.renderBounds
+        let limit = 10 / max(layout.fit, 0.01) + StrokeCleanup.width(of: s)
+        return b.width <= limit && b.height <= limit
     }
 
     private func runIdlePass() {

@@ -516,7 +516,7 @@ public final class StrokeCleanup {
         s.path.interpolatedPoints(by: .distance(max(spacing, 0.5))).map { $0.location.applying(s.transform) }
     }
 
-    static func width(of s: PKStroke) -> CGFloat {
+    public static func width(of s: PKStroke) -> CGFloat {
         let sizes = s.path.map(\.size.width).sorted()
         return sizes.isEmpty ? 5 : sizes[Int(Double(sizes.count - 1) * 0.75)]
     }

@@ -289,4 +289,14 @@ private final class Board {
                     "\(f.name)")
         }
     }
+
+    @Test func pencilTapWithOnePointNumbersThePlayer() {
+        let b = Board()
+        b.draw(circle(CGPoint(x: 200, y: 200)))
+        b.draw([CGPoint(x: 200, y: 200)])                 // a quick Pencil tap: one point
+        #expect(PlayMarks(b.drawing).players.first?.number == 1)
+        #expect(b.drawing.strokes.count == 2)               // ring + digit, no leftover dot
+        b.draw([CGPoint(x: 222, y: 186), CGPoint(x: 222, y: 186)]) // two identical points, just outside
+        #expect(PlayMarks(b.drawing).balls.count == 1)
+    }
 }
