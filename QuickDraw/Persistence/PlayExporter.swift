@@ -9,8 +9,9 @@ enum PlayExporter {
     static let longEdge: CGFloat = 2048
 
     /// `longEdge`: pixels on the court's long edge (video uses less). Sizes are kept even for video encoders.
+    /// `caption`: false leaves off the name bar (previews).
     static func image(canonical: PKDrawing, mode: CourtMode, halfBasketLeft: Bool, name: String?,
-                      longEdge: CGFloat = PlayExporter.longEdge) -> UIImage {
+                      longEdge: CGFloat = PlayExporter.longEdge, caption showsCaption: Bool = true) -> UIImage {
         let region = CourtSpace.region(for: mode).insetBy(dx: -18, dy: -18)
         // Same orientation as the board: a half court shows basket-up unless the coach turned it.
         let rotated = mode == .half && !halfBasketLeft
@@ -19,7 +20,7 @@ enum PlayExporter {
         func even(_ v: CGFloat) -> CGFloat { (v / 2).rounded() * 2 }
         let courtPx = CGSize(width: even(courtSize.width * scale), height: even(courtSize.height * scale))
         let k = longEdge / PlayExporter.longEdge // type and margins scale with the image
-        let caption: CGFloat = even(112 * k)
+        let caption: CGFloat = showsCaption ? even(112 * k) : 0
         let size = CGSize(width: courtPx.width, height: courtPx.height + caption)
 
         // Player numbers read upright in the picture, whichever way the court was turned when they were drawn.
@@ -64,6 +65,7 @@ enum PlayExporter {
             cg.restoreGState()
 
             // Caption bar: play name left, app name right.
+            guard showsCaption else { return }
             let bar = CGRect(x: 0, y: courtPx.height, width: size.width, height: caption)
             UIColor(hex: 0xF2F0E9).setFill()
             ctx.fill(bar)

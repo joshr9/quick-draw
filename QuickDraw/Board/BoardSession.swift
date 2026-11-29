@@ -71,6 +71,8 @@ final class BoardSession {
     @ObservationIgnored private let scratchpad: ScratchpadStore
     /// The coach has edited the board since it was last saved or opened.
     @ObservationIgnored private var editedSinceSave = false
+    /// The sample play is on the board and the coach hasn't changed it: nothing to lose, so no discard prompt.
+    @ObservationIgnored private var showingSample = false
     @ObservationIgnored private var autosave: DispatchWorkItem?
 
     init(scratchpad: ScratchpadStore = .standard) {
@@ -118,7 +120,8 @@ final class BoardSession {
     private func writeScratchpad() {
         autosave = nil
         let data = drawing.dataRepresentation()
-        let dirty = activePlayID == nil ? (steps.count > 1 || !drawing.strokes.isEmpty) : editedSinceSave
+        let untouchedSample = showingSample && !editedSinceSave
+        let dirty = activePlayID == nil ? !untouchedSample && (steps.count > 1 || !drawing.strokes.isEmpty) : editedSinceSave
         if dirty != isDirty { isDirty = dirty }
         let state = ScratchpadState(activePlayID: activePlayID, activePlayName: activePlayName, isDirty: dirty,
                                     stepIndex: currentStep)
@@ -176,6 +179,23 @@ final class BoardSession {
         currentStep = 0
         host?.load(canonical: PKDrawing())
         drawing = PKDrawing()
+        flushScratchpad()
+    }
+
+    /// Puts the sample play on the board (an unsaved drawing; the UI confirms first if the board has changes).
+    func loadSample() {
+        let u = host?.unitsPerPoint ?? 1.2
+        let turned = host?.boardTurned ?? false
+        steps = SamplePlay.steps(unitsPerPoint: u, ink: PKInk(.monoline, color: BoardTheme.light.color(for: .orange)),
+                                 turned: turned)
+        currentStep = 0
+        activePlayID = nil
+        activePlayName = nil
+        editedSinceSave = false
+        showingSample = true
+        if !isExpanded { chooseCourt(.half) }
+        drawing = steps[0]
+        host?.load(canonical: drawing, animated: true)
         flushScratchpad()
     }
 

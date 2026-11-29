@@ -299,4 +299,23 @@ private final class Board {
         b.draw([CGPoint(x: 222, y: 186), CGPoint(x: 222, y: 186)]) // two identical points, just outside
         #expect(PlayMarks(b.drawing).balls.count == 1)
     }
+
+    @Test func samplePlayIsThreeRealSteps() throws {
+        let ink = PKInk(.pen, color: .black)
+        let steps = SamplePlay.steps(unitsPerPoint: 1.2, ink: ink, turned: false)
+        #expect(steps.count == 3)
+        let s1 = PlayMarks(steps[0]), s2 = PlayMarks(steps[1]), s3 = PlayMarks(steps[2])
+        #expect(s1.players.count == 5)
+        #expect(s1.balls.count == 1)
+        #expect(Set(s1.moves.map(\.kind)) == [.screen, .dribble])
+        #expect(Set(s2.moves.map(\.kind)) == [.cut, .pass])
+        #expect(s3.moves.isEmpty)
+        // 4 ends at the rim with the ball.
+        let four = try #require(s3.players.first { $0.number == 4 })
+        #expect(four.center.distance(to: Formation.court((9, -4))) < 8)
+        let ball = try #require(s3.balls.first)
+        #expect(ball.center.distance(to: four.center) < four.radius * 3)
+        // And it animates.
+        #expect(PlayAnimation(steps: steps).duration > 5)
+    }
 }

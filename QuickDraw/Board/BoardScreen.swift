@@ -46,10 +46,12 @@ struct BoardScreen: View {
     @State private var pendingDiscard: DiscardAction?
 
     private enum NamingSave { case first, asNew }
-    private enum DiscardAction { case newDrawing, open(Play) }
+    private enum DiscardAction { case newDrawing, open(Play), sample }
     @State private var clearTaps = 0
     @State private var stepTaps = 0
     @AppStorage("formationDefense") private var formationDefense = false
+    @AppStorage("hasSeenWelcome") private var hasSeenWelcome = false
+    @State private var showingWelcome = false
     /// Large screens: the marker whose thickness picker is open (tap the selected marker again).
     @State private var thicknessFor: InkColor?
     /// Rendering a play video: progress 0…1 (nil when not exporting).
@@ -124,7 +126,16 @@ struct BoardScreen: View {
             let text = session.historyFlash.text
             showFlash(text, symbol: text.hasPrefix("Redo") ? "arrow.uturn.forward" : "arrow.uturn.backward")
         }
-        .overlay(alignment: .bottom) { if session.playback == nil { tipCards } }
+        .overlay(alignment: .bottom) { if session.playback == nil, !showingWelcome { tipCards } }
+        .overlay { emptyBoardCard }
+        .sheet(isPresented: $showingWelcome, onDismiss: { hasSeenWelcome = true }) {
+            WelcomeView(onSample: {
+                showingWelcome = false
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { request(.sample) }
+            }, onStart: { showingWelcome = false })
+            .presentationDetents([.large])
+        }
+        .onAppear { if !hasSeenWelcome { showingWelcome = true } }
         .alert(namingSave == .asNew ? "Save as New Play" : "Save Play", isPresented: namingBinding) {
             TextField("Name", text: $draftName)
             Button("Cancel", role: .cancel) { namingSave = nil }
@@ -232,6 +243,7 @@ struct BoardScreen: View {
                     Spacer(minLength: 0)
                     saveButton
                     moreMenu
+                    playbookButton
                     historyButtons(includeClear: false)
                     rotateButton
                     CourtSwitch(selection: courtBinding, axis: .vertical)
@@ -270,6 +282,7 @@ struct BoardScreen: View {
                     HStack(spacing: 0) { stepButtons(size: QD.Metrics.compactControl) }
                         .contextMenu { stepMenu }
                     PillDivider(axis: .horizontal)
+                    playbookButton
                     moreMenu
                     saveButton
                 }
@@ -289,6 +302,7 @@ struct BoardScreen: View {
                 VStack(spacing: 12) {
                     ToolPill(axis: .vertical) {
                         saveButton
+                        playbookButton
                         moreMenu
                     }
                     Spacer(minLength: 12)
@@ -357,7 +371,9 @@ struct BoardScreen: View {
     /// a popover swallows the next touch to dismiss itself, which ate the first line of a coach's X.
     private var tipCards: some View {
         VStack(spacing: 8) {
-            if let tip = tips.currentTip, arrangement == .foldedPortrait || !(tip is TuckMenuTip) {
+            // On an empty board the "Draw a play" card already says this; the players tip waits for the first line.
+            if let tip = tips.currentTip, arrangement == .foldedPortrait || !(tip is TuckMenuTip),
+               !(tip is PlayersTip && session.drawing.strokes.isEmpty) {
                 TipView(tip)
             }
         }
@@ -374,6 +390,7 @@ struct BoardScreen: View {
                 CourtSwitch(selection: courtBinding, axis: .vertical)
                 rotateButton
                 playButton
+                playbookButton
                 moreMenu
                 saveButton
             }
@@ -389,6 +406,7 @@ struct BoardScreen: View {
             CourtSwitch(selection: courtBinding)
             rotateButton
             Spacer(minLength: 8)
+            playbookButton
             // On its own pill so it reads on any court style (white, wood, slate).
             HStack(spacing: 0) { historyButtons(includeClear: false) }
                 .background(Capsule().fill(QD.elevated))
@@ -471,6 +489,52 @@ struct BoardScreen: View {
                 session.clear()
                 clearTaps += 1
             }
+        }
+    }
+
+    // MARK: - First run
+
+    /// A blank board says what to do, with two quick starts. Gone with the first stroke.
+    @ViewBuilder private var emptyBoardCard: some View {
+        if session.drawing.strokes.isEmpty, session.stepCount == 1, session.playback == nil, !showingWelcome {
+            VStack(spacing: 10) {
+                Text("Draw a play")
+                    .font(.headline)
+                    .foregroundStyle(QD.textPrimary)
+                Text("Sloppy is fine: O’s, X’s and arrows snap clean.")
+                    .font(.footnote)
+                    .foregroundStyle(QD.textSecondary)
+                    .multilineTextAlignment(.center)
+                HStack(spacing: 8) {
+                    Menu {
+                        ForEach(Formation.allCases) { f in
+                            Button(f.name) { session.placeFormation(f, defense: formationDefense) }
+                        }
+                        Toggle(isOn: $formationDefense) { Label("Include Defense", systemImage: "xmark") }
+                    } label: {
+                        Label("Formation", systemImage: "person.3")
+                            .font(.subheadline.weight(.semibold))
+                    }
+                    .buttonStyle(.bordered)
+                    Button { request(.sample) } label: {
+                        Label("Sample Play", systemImage: "play.fill")
+                            .font(.subheadline.weight(.semibold))
+                    }
+                    .buttonStyle(.bordered)
+                }
+                .tint(QD.accent)
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 14)
+            .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .frame(maxWidth: 320)
+            .transition(.opacity.combined(with: .scale(scale: 0.96)))
+        }
+    }
+
+    private var playbookButton: some View {
+        ToolIconButton(systemName: "books.vertical", label: "Playbook", size: QD.Metrics.compactControl) {
+            showingPlays = true
         }
     }
 
@@ -760,6 +824,9 @@ struct BoardScreen: View {
             session.newDrawing()
             UIAccessibility.post(notification: .announcement, argument: "New drawing")
         case .open(let play): session.open(play)
+        case .sample:
+            session.loadSample()
+            UIAccessibility.post(notification: .announcement, argument: "Sample play. Tap play to watch it.")
         }
     }
 
@@ -832,6 +899,7 @@ struct BoardScreen: View {
                 }
                 .pickerStyle(.menu)
             }
+            Button { showingWelcome = true } label: { Label("Welcome & Tips", systemImage: "questionmark.circle") }
             Toggle(isOn: $session.autoClean) {
                 Label("Clean Up Shapes", systemImage: "wand.and.stars")
             }
