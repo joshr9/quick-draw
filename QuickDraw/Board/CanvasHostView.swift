@@ -207,9 +207,30 @@ final class CanvasHostView: UIView, PKCanvasViewDelegate {
         addInteraction(UIPencilInteraction(delegate: self))
     }
 
-    /// While the eraser is in hand, a soft ring under the finger or Pencil shows where it's rubbing.
-    private lazy var eraserRing: UIView = {
-        let d: CGFloat = 26
+    /// While the eraser is in hand, the tray's own eraser rides along with the finger or Pencil: felt edge on the
+    /// touch, tilted as if held, with a small dot marking the exact spot it rubs (the artwork alone would hide it).
+    private let eraserCursorHeight: CGFloat = 56
+    private lazy var eraserCursor: UIView = {
+        let h = eraserCursorHeight, w = h * 26 / 50
+        let container = UIView(frame: CGRect(x: 0, y: 0, width: w, height: h))
+        container.isUserInteractionEnabled = false
+        container.alpha = 0
+        let art = UIImageView(frame: container.bounds)
+        art.contentMode = .scaleAspectFit
+        art.tag = 1
+        art.layer.shadowColor = UIColor.black.cgColor
+        art.layer.shadowOpacity = 0.28
+        art.layer.shadowRadius = 5
+        art.layer.shadowOffset = CGSize(width: 2, height: 4)
+        container.addSubview(art)
+        // Pivot on the felt edge so the tilt keeps that edge on the touch.
+        container.layer.anchorPoint = CGPoint(x: 0.5, y: 1)
+        container.transform = CGAffineTransform(rotationAngle: -0.18)
+        addSubview(container)
+        return container
+    }()
+    private lazy var eraserContact: UIView = {
+        let d: CGFloat = 8
         let v = UIView(frame: CGRect(x: 0, y: 0, width: d, height: d))
         v.layer.cornerRadius = d / 2
         v.layer.borderWidth = 1.5
@@ -220,16 +241,27 @@ final class CanvasHostView: UIView, PKCanvasViewDelegate {
     }()
 
     private func moveEraserRing(to point: CGPoint?) {
+        let cursor = eraserCursor, contact = eraserContact
         guard canvas.tool is PKEraserTool, let point else {
-            if eraserRing.alpha > 0 { UIView.animate(withDuration: 0.15) { self.eraserRing.alpha = 0 } }
+            if cursor.alpha > 0 { UIView.animate(withDuration: 0.15) { cursor.alpha = 0; contact.alpha = 0 } }
             return
         }
+        if let art = cursor.viewWithTag(1) as? UIImageView, art.image == nil || art.accessibilityIdentifier != "\(theme)" {
+            // The opposite of the board's look, so it stands out: the light eraser on a dark court and vice versa.
+            art.image = eraserImage(height: eraserCursorHeight, dark: theme != .dark)
+            art.accessibilityIdentifier = "\(theme)"
+        }
         let ink = theme == .dark ? UIColor.white : UIColor.black
-        eraserRing.layer.borderColor = ink.withAlphaComponent(0.55).cgColor
-        eraserRing.backgroundColor = ink.withAlphaComponent(0.08)
-        bringSubviewToFront(eraserRing)
-        eraserRing.center = convert(point, from: nil)
-        if eraserRing.alpha < 1 { UIView.animate(withDuration: 0.1) { self.eraserRing.alpha = 1 } }
+        contact.layer.borderColor = ink.withAlphaComponent(0.7).cgColor
+        contact.backgroundColor = ink.withAlphaComponent(0.15)
+        let p = convert(point, from: nil)
+        bringSubviewToFront(cursor)
+        bringSubviewToFront(contact)
+        cursor.center = p // anchor is the felt edge
+        contact.center = p
+        if cursor.alpha < 1 {
+            UIView.animate(withDuration: 0.12) { cursor.alpha = 1; contact.alpha = 1 }
+        }
     }
 
     /// Erased ink doesn't just vanish: it fades and shrinks away where it was.
@@ -456,14 +488,16 @@ final class CanvasHostView: UIView, PKCanvasViewDelegate {
         }
     }
 
-    private var eraserImageCache: [BoardTheme: UIImage] = [:]
+    private var eraserImageCache: [Bool: UIImage] = [:]
 
-    private func eraserImage(height: CGFloat) -> UIImage? {
-        if let cached = eraserImageCache[theme] { return cached }
-        let renderer = ImageRenderer(content: EraserGlyph(dark: theme == .dark))
-        renderer.scale = (window?.screen.scale ?? 3) * max(height / 50, 1)
+    /// The tray's eraser artwork. `dark` defaults to the board's theme (as in the tray).
+    private func eraserImage(height: CGFloat, dark: Bool? = nil) -> UIImage? {
+        let dark = dark ?? (theme == .dark)
+        if let cached = eraserImageCache[dark] { return cached }
+        let renderer = ImageRenderer(content: EraserGlyph(dark: dark))
+        renderer.scale = (window?.screen.scale ?? 3) * max(height / 50, 3)
         let image = renderer.uiImage
-        eraserImageCache[theme] = image
+        eraserImageCache[dark] = image
         return image
     }
 
